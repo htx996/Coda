@@ -111,6 +111,27 @@ import Testing
         #expect(stride(from: 1, to: pcm.count, by: 2).allSatisfy { pcm[$0] == 0 })
     }
 
+    @Test @MainActor func activeEffectNameTracksSelectionAndSavedBassIDs() throws {
+        let suite = "CodaSoundEffectTests.activeName.\(UUID())"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let store = CodaSoundEffectParameterStore()
+        let effects = CodaSoundEffects(defaults: defaults, store: store)
+        #expect(effects.activeEffectName == nil)
+        for id in ["eq.bass-full", "eq.deep-low"] {
+            let preset = CodaSoundEffectPreset.resolve(id)
+            #expect(preset.id == id)
+            #expect(preset.gains.contains { $0 > 0 })
+            effects.select(preset)
+            #expect(effects.activeEffectName == preset.name)
+            #expect(CodaSoundEffects(defaults: defaults, store: store).activeEffectName == preset.name)
+        }
+        effects.setGain(3, at: 2)
+        #expect(effects.activeEffectName == CodaSoundEffectPreset.custom.name)
+        effects.select(.original)
+        #expect(effects.activeEffectName == nil)
+    }
+
     @Test @MainActor func preferencesValidateAndPersistAcrossInstances() throws {
         let suite = "CodaSoundEffectTests.\(UUID())"
         let defaults = try #require(UserDefaults(suiteName: suite))

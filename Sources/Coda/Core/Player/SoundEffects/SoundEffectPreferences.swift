@@ -59,6 +59,9 @@ final class CodaSoundEffects: ObservableObject {
         store.publish(.init(preset: selected, custom: custom))
     }
 
+    /// Original has no status button in the Now Playing row.
+    var activeEffectName: String? { selected.id == CodaSoundEffectPreset.original.id ? nil : selected.name }
+
     var displayedGains: [Float] { selected.id == CodaSoundEffectPreset.custom.id ? custom.gains : selected.gains }
 
     func select(_ preset: CodaSoundEffectPreset) {

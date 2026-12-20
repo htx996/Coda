@@ -821,6 +821,8 @@
 "需要处理" = "Needs Attention";
 
 /* User-defined sound effects */
+"音效" = "Sound Effects";
+"均衡器" = "Equalizer";
 "音效与均衡器" = "Sound Effects & Equalizer";
 "当前音效" = "Current Effect";
 "均衡器（10 段）" = "10-Band Equalizer";
@@ -831,7 +833,7 @@
 "关闭音效处理" = "Bypass sound effects";
 "手动调整十段均衡器" = "Adjust ten frequency bands manually";
 "动漫明亮" = "Anime Bright";
-"低频下潜" = "Deep Bass";
+"极重低音" = "Extreme Bass";
 "电吉他焦点" = "Electric Guitar";
 "合成器律动" = "Synth Pulse";
 "舞池节拍" = "Dance Beat";
@@ -840,7 +842,7 @@
 "古典弦音" = "Classical Strings";
 "人声靠前" = "Forward Vocals";
 "明亮声线" = "Bright Vocals";
-"饱满低频" = "Full Bass";
+"超重重低音" = "Super Heavy Bass";
 "舞台乐队" = "Live Band";
 "夜场节奏" = "Night Beat";
 "磁带暖色" = "Cassette Warmth";

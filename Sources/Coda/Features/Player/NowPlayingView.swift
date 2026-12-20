@@ -1476,11 +1476,47 @@ private struct ActiveKaraokeLyricText: View {
 
 // MARK: - Track info row
 
+#if os(macOS)
+enum NowPlayingMorePanel: Equatable { case menu, soundEffects }
+
+/// An active effect is a text-only shortcut, not another permanent toolbar icon.
+private struct ActiveSoundEffectButton: View {
+    let name: String
+    let onOpen: () -> Void
+
+    var body: some View {
+        Button(action: onOpen) {
+            Text(name)
+                .font(.system(size: 12, weight: .medium))
+                .lineLimit(1)
+                .truncationMode(.tail)
+                .foregroundStyle(.white)
+                .frame(maxWidth: 124)
+                .fixedSize(horizontal: true, vertical: false)
+                .padding(.horizontal, 10)
+                .padding(.vertical, 6)
+                .background(.white.opacity(0.14), in: Capsule())
+                .contentShape(Capsule())
+        }
+        .buttonStyle(.pressable)
+        .layoutPriority(1)
+        .help(String(localized: "音效"))
+        .accessibilityLabel("音效")
+        .accessibilityValue(name)
+        .accessibilityIdentifier("nowPlayingActiveSoundEffect")
+    }
+}
+#endif
+
 private struct NowPlayingTrackInfoRow: View {
     @EnvironmentObject private var player: PlayerService
     @EnvironmentObject private var account: AccountStore
     @Environment(\.playlistPanelSelected) private var playlistPanelSelected
     @State private var showAddToPlaylist = false
+    #if os(macOS)
+    @State private var morePanel: NowPlayingMorePanel?
+    @ObservedObject private var effects = CodaSoundEffects.shared
+    #endif
     let onOpenDestination: (Destination) -> Void
     var metadataOnly = false
     var actionsOnly = false
@@ -1511,9 +1547,14 @@ private struct NowPlayingTrackInfoRow: View {
             } else if actionsOnly {
                 if let track = player.currentTrack {
                     HStack {
+                        #if os(macOS)
+                        if let name = effects.activeEffectName {
+                            ActiveSoundEffectButton(name: name) { morePanel = .soundEffects }
+                        }
+                        #endif
                         favoriteButton(for: track)
                         Spacer()
-                        NowPlayingTrackMoreMenu(track: track, onOpenDestination: onOpenDestination)
+                        trackMoreMenu(for: track)
                     }
                 }
             } else {
@@ -1524,9 +1565,15 @@ private struct NowPlayingTrackInfoRow: View {
                         .frame(maxWidth: .infinity, alignment: .leading)
 
                     if let track = player.currentTrack {
+                        #if os(macOS)
+                        if (!movesMoreToDeviceRow || showsMoreBesideFavorite),
+                           let name = effects.activeEffectName {
+                            ActiveSoundEffectButton(name: name) { morePanel = .soundEffects }
+                        }
+                        #endif
                         favoriteButton(for: track)
                         if !movesMoreToDeviceRow || showsMoreBesideFavorite {
-                            NowPlayingTrackMoreMenu(track: track, onOpenDestination: onOpenDestination)
+                            trackMoreMenu(for: track)
                         }
                     }
                 }
@@ -1564,6 +1611,16 @@ private struct NowPlayingTrackInfoRow: View {
         .accessibilityIdentifier("immersiveTrackMetadata")
     }
 
+    @ViewBuilder
+    private func trackMoreMenu(for track: Track) -> some View {
+        #if os(macOS)
+        NowPlayingTrackMoreMenu(track: track, onOpenDestination: onOpenDestination,
+                                popoverSelection: $morePanel)
+        #else
+        NowPlayingTrackMoreMenu(track: track, onOpenDestination: onOpenDestination)
+        #endif
+    }
+
     /// 「收藏」 replaces the separate heart and add-to-playlist buttons; it
     /// opens every playlist of the user's, 「我喜欢」 included.
     private func favoriteButton(for track: Track) -> some View {
@@ -1593,7 +1650,19 @@ struct NowPlayingTrackMoreMenu: View {
 
     #if os(macOS)
     @EnvironmentObject private var settings: SettingsManager
-    @State private var showsMorePopover = false
+    /// The metadata row supplies a shared selection so the text shortcut and
+    /// ellipsis use the same native presentation. Other menus remain unchanged.
+    var popoverSelection: Binding<NowPlayingMorePanel?>? = nil
+    @State private var localMorePanel: NowPlayingMorePanel?
+
+    private var activePanel: Binding<NowPlayingMorePanel?> {
+        popoverSelection ?? $localMorePanel
+    }
+
+    private var isPopoverPresented: Binding<Bool> {
+        Binding(get: { activePanel.wrappedValue != nil },
+                set: { if !$0 { activePanel.wrappedValue = nil } })
+    }
     #endif
 
     var body: some View {
@@ -1603,37 +1672,51 @@ struct NowPlayingTrackMoreMenu: View {
     @ViewBuilder
     private var menu: some View {
         #if os(macOS)
-        Button { showsMorePopover.toggle() } label: {
+        Button {
+            activePanel.wrappedValue = activePanel.wrappedValue == nil ? .menu : nil
+        } label: {
             moreButtonLabel
         }
         .buttonStyle(.pressable)
-        .popover(isPresented: $showsMorePopover, arrowEdge: .bottom) {
-            VStack(alignment: .leading, spacing: 8) {
-                if showsPlaybackPanels {
-                    Button {
-                        player.activePanel = player.activePanel == .lyrics ? nil : .lyrics
-                        showsMorePopover = false
-                    } label: { Label("歌词", systemImage: "quote.bubble") }
-                    Button {
-                        settings.showDesktopLyrics.toggle()
-                        showsMorePopover = false
-                    } label: { Label("桌面歌词", systemImage: "inset.filled.bottomthird.square") }
-                    Button {
-                        player.activePanel = player.activePanel == .queue ? nil : .queue
-                        showsMorePopover = false
-                    } label: { Label("播放列表", systemImage: "list.bullet") }
-                    .disabled(player.isFMMode)
-                    Divider()
+        .popover(isPresented: isPopoverPresented, arrowEdge: .bottom) {
+            if activePanel.wrappedValue == .soundEffects {
+                NowPlayingSoundEffectsPopover {
+                    activePanel.wrappedValue = nil
                 }
-                menuContents
+            } else {
+                VStack(alignment: .leading, spacing: 8) {
+                    if popoverSelection != nil {
+                        Button {
+                            activePanel.wrappedValue = .soundEffects
+                        } label: { Label("音效", systemImage: "slider.vertical.3") }
+                        .accessibilityIdentifier("nowPlayingSoundEffectsMenu")
+                        Divider()
+                    }
+                    if showsPlaybackPanels {
+                        Button {
+                            player.activePanel = player.activePanel == .lyrics ? nil : .lyrics
+                            activePanel.wrappedValue = nil
+                        } label: { Label("歌词", systemImage: "quote.bubble") }
+                        Button {
+                            settings.showDesktopLyrics.toggle()
+                            activePanel.wrappedValue = nil
+                        } label: { Label("桌面歌词", systemImage: "inset.filled.bottomthird.square") }
+                        Button {
+                            player.activePanel = player.activePanel == .queue ? nil : .queue
+                            activePanel.wrappedValue = nil
+                        } label: { Label("播放列表", systemImage: "list.bullet") }
+                        .disabled(player.isFMMode)
+                        Divider()
+                    }
+                    menuContents
+                }
+                .padding(12)
+                .frame(width: 286)
+                .buttonStyle(LyricsMoreMenuRowStyle())
+                .menuStyle(.button)
+                .menuIndicator(.hidden)
+                .labelStyle(.titleAndIcon)
             }
-            .padding(12)
-            .frame(width: 286)
-            .buttonStyle(LyricsMoreMenuRowStyle())
-            // Submenus reuse the row button style so they match the other rows.
-            .menuStyle(.button)
-            .menuIndicator(.hidden)
-            .labelStyle(.titleAndIcon)
         }
         .accessibilityLabel("更多操作")
         .accessibilityIdentifier(accessibilityID)
@@ -1717,7 +1800,7 @@ struct NowPlayingTrackMoreMenu: View {
             Platform.copyToPasteboard(string: track.musicShareURL?.absoluteString ?? "")
             ToastCenter.shared.show(String(localized: "链接已复制"))
             #if os(macOS)
-            showsMorePopover = false
+            activePanel.wrappedValue = nil
             #endif
         } label: {
             Label("复制链接", systemImage: "link")
