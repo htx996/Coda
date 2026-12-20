@@ -52,6 +52,9 @@ struct AppleMusicLyricsColumn: View {
     /// (and diff every row) on unrelated updates such as volume or buffering.
     private var player: PlayerService { .shared }
     @ObservedObject private var cursor = PlayerService.shared.lyricsCursor
+    #if os(macOS)
+    @ObservedObject private var windowVisibility = MainWindowVisibility.shared
+    #endif
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.nowPlayingLyricsPresented) private var isPresented
     #if os(iOS)
@@ -70,6 +73,19 @@ struct AppleMusicLyricsColumn: View {
     @State private var seekFeedback: LyricSeekFeedback?
 
     private let anchor = UnitPoint(x: 0.5, y: 0.36)
+
+    private var isLiveResizing: Bool {
+        #if os(macOS)
+        windowVisibility.isLiveResizing
+        #else
+        false
+        #endif
+    }
+
+    private struct ResizeFollowKey: Equatable {
+        let size: CGSize
+        let resizing: Bool
+    }
 
     /// The Mac jumps the scroll view and slides the rows from their old places.
     /// The lazy stack unmounts whatever leaves the scroll view, so departing
@@ -128,14 +144,19 @@ struct AppleMusicLyricsColumn: View {
                                 isBrowsing: isUserScrolling,
                                 isSeekTarget: seekFeedback?.index == index,
                                 fontSize: fontSize,
-                                viewportHeight: viewport.size.height
+                                isLiveResizing: isLiveResizing
                             ) {
                                 seekFeedback = LyricSeekFeedback(
                                     index: index, revision: cursor.seekRevision &+ 1
                                 )
                                 player.seek(to: line.time - player.lyricsTimeOffset)
                                 isUserScrolling = false
-                                follow(index, proxy: proxy, height: viewport.size.height, animated: true, isManualSeek: true)
+                                // Equatable rows no longer re-render on every
+                                // height change; read the live geometry instead
+                                // of a stale height captured in the tap closure.
+                                let height = scrollGeometry.viewportHeight > 0
+                                    ? scrollGeometry.viewportHeight : viewport.size.height
+                                follow(index, proxy: proxy, height: height, animated: true, isManualSeek: true)
                             }
                             // Rows only re-render when their own visual inputs
                             // change; a line change touches a handful of rows.
@@ -269,6 +290,7 @@ struct AppleMusicLyricsColumn: View {
                     if reduced { movement = nil }
                 }
                 .onAppear {
+                    scrollGeometry.viewportHeight = viewport.size.height
                     activeIndex = cursor.activeIndex
                     scrollGeometry.followedIndex = cursor.activeIndex
                     scrollGeometry.handledRevision = cursor.seekRevision
@@ -317,19 +339,25 @@ struct AppleMusicLyricsColumn: View {
                     follow(cursor.activeIndex, proxy: proxy, height: viewport.size.height, animated: false)
                 }
                 #if os(macOS)
-                .task(id: viewport.size) {
-                    // Live resize can deliver a new size each frame. Only the
-                    // final layout needs to restore the current lyric's anchor.
+                .onChange(of: viewport.size) { size in
+                    scrollGeometry.viewportHeight = size.height
+                }
+                .onChange(of: isLiveResizing) { resizing in
+                    if resizing { movement = nil }
+                }
+                .task(id: ResizeFollowKey(size: isLiveResizing ? .zero : viewport.size, resizing: isLiveResizing)) {
+                    // No automatic scroll while the user is dragging. Even if
+                    // they pause mid-drag, wait for the actual end notification.
+                    guard !isLiveResizing else { return }
                     do {
                         try await Task.sleep(nanoseconds: 120_000_000)
-                    } catch {
-                        return
-                    }
-                    guard !Task.isCancelled, !isUserScrolling else { return }
-                    follow(activeIndex, proxy: proxy, height: viewport.size.height, animated: false)
+                    } catch { return }
+                    guard !Task.isCancelled, !isUserScrolling, !isLiveResizing else { return }
+                    follow(cursor.activeIndex, proxy: proxy, height: viewport.size.height, animated: false)
                 }
                 #else
-                .onChange(of: viewport.size) { _ in
+                .onChange(of: viewport.size) { size in
+                    scrollGeometry.viewportHeight = size.height
                     DispatchQueue.main.async {
                         if !isUserScrolling {
                             follow(activeIndex, proxy: proxy, height: viewport.size.height, animated: false)
@@ -366,6 +394,15 @@ struct AppleMusicLyricsColumn: View {
         isManualSeek: Bool = false, isBrowsingReturn: Bool = false
     ) {
         scrollGeometry.followedIndex = index
+        #if os(macOS)
+        // The playback cursor still follows the music, but scrolling and its
+        // spring animations can wait until the real window drag finishes.
+        if isLiveResizing && !isManualSeek {
+            activeIndex = index
+            movement = nil
+            return
+        }
+        #endif
         guard let index, lyrics.lines.indices.contains(index) else {
             activeIndex = nil
             movement = nil
@@ -530,6 +567,7 @@ struct AppleMusicLyricsColumn: View {
 }
 
 private final class LyricScrollGeometry: ObservableObject {
+    var viewportHeight: CGFloat = 0
     var measured: [Int: CGRect] = [:]
     var mounted: Set<Int> = []
     var frames: [Int: CGRect] { measured.filter { mounted.contains($0.key) } }
@@ -809,7 +847,7 @@ private struct AppleMusicLyricRow: View, Equatable {
     let isBrowsing: Bool
     let isSeekTarget: Bool
     let fontSize: CGFloat
-    let viewportHeight: CGFloat
+    let isLiveResizing: Bool
     let seek: () -> Void
 
     @EnvironmentObject private var settings: SettingsManager
@@ -821,7 +859,7 @@ private struct AppleMusicLyricRow: View, Equatable {
         lhs.line == rhs.line && lhs.isActive == rhs.isActive
             && lhs.visualDistance == rhs.visualDistance && lhs.isBrowsing == rhs.isBrowsing
             && lhs.isSeekTarget == rhs.isSeekTarget && lhs.fontSize == rhs.fontSize
-            && lhs.viewportHeight == rhs.viewportHeight
+            && lhs.isLiveResizing == rhs.isLiveResizing
     }
 
     // Both blur and opacity have reached their limits by six rows away.
@@ -835,12 +873,12 @@ private struct AppleMusicLyricRow: View, Equatable {
 
     private var blur: CGFloat {
         guard !isActive, !isSeekTarget, !isBrowsing, contrast != .increased,
-              !blurGate.suppressed else { return 0 }
+              !blurGate.suppressed, !isLiveResizing else { return 0 }
         return min(3.5, CGFloat(abs(distance)) * 0.65)
     }
 
     private var glows: Bool {
-        isActive && !(settings.verbatimLyrics && line.words?.isEmpty == false)
+        !isLiveResizing && isActive && !(settings.verbatimLyrics && line.words?.isEmpty == false)
     }
 
     private var annotationFont: Font {
@@ -877,7 +915,7 @@ private struct AppleMusicLyricRow: View, Equatable {
                 LyricMainText(
                     line: background.line(id: line.id, time: line.time), isActive: isActive,
                     size: fontSize * 0.62, weight: .semibold,
-                    verbatim: settings.verbatimLyrics, inactiveOpacity: 1
+                    verbatim: settings.verbatimLyrics, inactiveOpacity: 1, isLiveResizing: isLiveResizing
                 )
                 .opacity(0.78)
                 if settings.showLyricsTranslation, let translation = background.translation {
@@ -899,7 +937,7 @@ private struct AppleMusicLyricRow: View, Equatable {
                 // of changing the font size: wrapping stays stable on line changes.
                 LyricMainText(
                     line: line, isActive: isActive, size: fontSize, weight: .bold,
-                    verbatim: settings.verbatimLyrics, inactiveOpacity: 1
+                    verbatim: settings.verbatimLyrics, inactiveOpacity: 1, isLiveResizing: isLiveResizing
                 )
                 if settings.showLyricsTranslation, let translation = line.translation {
                     Text(translation)
@@ -920,11 +958,11 @@ private struct AppleMusicLyricRow: View, Equatable {
             // Karaoke glyphs carry their own glow; blurring the whole row again
             // on every wipe frame drops frames.
             .shadow(color: .white.opacity(glows ? 0.14 : 0), radius: glows ? 12 : 0)
-            .animation(reduceMotion ? nil : .interpolatingSpring(mass: 1, stiffness: 100, damping: 18),
+            .animation(reduceMotion || isLiveResizing ? nil : .interpolatingSpring(mass: 1, stiffness: 100, damping: 18),
                        value: opacity)
             .blur(radius: blur)
             // Drop blur instantly when a transition starts; ease it back afterwards.
-            .animation(reduceMotion || blurGate.suppressed ? nil : .timingCurve(0.33, 0, 0.2, 0.1, duration: 0.12), value: blur)
+            .animation(reduceMotion || blurGate.suppressed || isLiveResizing ? nil : .timingCurve(0.33, 0, 0.2, 0.1, duration: 0.12), value: blur)
             .contentShape(Rectangle())
         }
         .buttonStyle(LyricPressButtonStyle(isSeekTarget: isSeekTarget))

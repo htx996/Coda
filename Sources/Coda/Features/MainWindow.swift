@@ -65,6 +65,14 @@ private struct MainWindowAmbientLayer: View {
     }
 }
 
+#if os(macOS)
+/// A resize already invalidates GeometryReader; recording its last browsing
+/// size must not publish another whole-window invalidation for each event.
+private final class BrowsingViewportSnapshot {
+    var size: CGSize?
+}
+#endif
+
 struct MainWindow: View {
     private let externalPath: Binding<[Destination]>?
 #if os(macOS)
@@ -108,7 +116,7 @@ struct MainWindow: View {
     // MainWindow's three-tab navigation hierarchy; only MainWindowAmbientLayer
     // and NowPlayingView observe it directly.
     @State private var artworkStore = NowPlayingArtworkStore()
-    @State private var browsingViewportSize: CGSize?
+    @State private var browsingViewport = BrowsingViewportSnapshot()
     #else
     @EnvironmentObject private var artworkStore: NowPlayingArtworkStore
     #endif
@@ -297,23 +305,24 @@ struct MainWindow: View {
             GeometryReader { viewport in
                 // The opaque player covers browsing content. Keep that content's
                 // layout stable during live resize instead of reflowing both pages.
-                let browsingSize = player.showNowPlaying ? (browsingViewportSize ?? viewport.size) : viewport.size
+                let browsingSize = player.showNowPlaying ? (browsingViewport.size ?? viewport.size) : viewport.size
                 responsiveRoot(size: browsingSize, safeAreaInsets: viewport.safeAreaInsets)
                     .frame(width: browsingSize.width, height: browsingSize.height, alignment: .topLeading)
                     .clipped()
                     .onAppear {
-                        browsingViewportSize = viewport.size
+                        browsingViewport.size = viewport.size
                         compactWindowLayout = viewport.size.width < WindowLayout.compactWidth
                         mainColumnGeometry.update(.init(frame: CGRect(origin: .zero, size: viewport.size)))
                     }
                     .onChange(of: viewport.size) { next in
                         guard !player.showNowPlaying else { return }
-                        browsingViewportSize = next
-                        compactWindowLayout = WindowLayout.resolveCompact(width: next.width, current: compactWindowLayout)
+                        browsingViewport.size = next
+                        let compact = WindowLayout.resolveCompact(width: next.width, current: compactWindowLayout)
+                        if compact != compactWindowLayout { compactWindowLayout = compact }
                         mainColumnGeometry.update(.init(frame: CGRect(origin: .zero, size: next)))
                     }
                     .onChange(of: player.showNowPlaying) { _ in
-                        browsingViewportSize = viewport.size
+                        browsingViewport.size = viewport.size
                         compactWindowLayout = WindowLayout.resolveCompact(width: viewport.size.width, current: compactWindowLayout)
                         mainColumnGeometry.update(.init(frame: CGRect(origin: .zero, size: viewport.size)))
                     }
@@ -1025,6 +1034,8 @@ struct MainWindowConfigurator: NSViewRepresentable {
             AppDelegate.shared?.mainWindow = window
             observeFullScreenChanges(of: window)
             observeWindowVisibility(of: window)
+            observeLiveResize(of: window)
+            MainWindowVisibility.shared.setLiveResizing(window.inLiveResize)
             refreshWindowVisibility()
         }
 
@@ -1037,6 +1048,7 @@ struct MainWindowConfigurator: NSViewRepresentable {
             if let titlebarMouseMonitor { NSEvent.removeMonitor(titlebarMouseMonitor) }
             titlebarMouseMonitor = nil
             if let window {
+                MainWindowVisibility.shared.setLiveResizing(false)
                 if window.delegate === self { window.delegate = forwardee }
                 if AppDelegate.shared?.mainWindow === window { AppDelegate.shared?.mainWindow = nil }
             }
@@ -1121,6 +1133,25 @@ struct MainWindowConfigurator: NSViewRepresentable {
                     MainActor.assumeIsolated {
                         guard let self, let window, self.window === window else { return }
                         self.refreshWindowVisibility()
+                    }
+                })
+            }
+        }
+
+        /// Subscribe to the actual NSWindow's live-resize lifecycle. No
+        /// observation of every intermediate size is needed for render gating.
+        private func observeLiveResize(of window: NSWindow) {
+            let center = NotificationCenter.default
+            for (name, resizing) in [
+                (NSWindow.willStartLiveResizeNotification, true),
+                (NSWindow.didEndLiveResizeNotification, false)
+            ] {
+                windowObservers.append(center.addObserver(
+                    forName: name, object: window, queue: .main
+                ) { [weak self, weak window] _ in
+                    MainActor.assumeIsolated {
+                        guard let self, let window, self.window === window else { return }
+                        MainWindowVisibility.shared.setLiveResizing(resizing)
                     }
                 })
             }

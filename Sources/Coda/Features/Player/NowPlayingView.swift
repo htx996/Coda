@@ -1452,18 +1452,22 @@ struct LyricMainText: View {
     let weight: Font.Weight
     let verbatim: Bool
     var inactiveOpacity: Double = 0.45
+    var isLiveResizing = false
 
     var body: some View {
         let words = line.words ?? []
         let wordTimed = verbatim && !words.isEmpty
-        let karaoke = isActive && wordTimed
+        // During native window drags use the existing static Core Text line.
+        // Removing the glyph overlay stops its 60 Hz display link and costly
+        // glyph-tile updates; its timing is sampled afresh when it returns.
+        let karaoke = isActive && wordTimed && !isLiveResizing
         // The same static Core Text typesetting owns row geometry in both
         // modes: SwiftUI's Text may wrap elsewhere, so the line would rewrap
         // when it activates. The resting ink also keeps one color; brightening
         // it while it fades out would flash the unsung words.
         LyricText(
             line: line, size: size, weight: weight,
-            color: .white.opacity(isActive && !wordTimed ? 1 : (verbatim ? min(inactiveOpacity, 0.25) : inactiveOpacity)),
+            color: .white.opacity(isActive && (!wordTimed || isLiveResizing) ? 1 : (verbatim ? min(inactiveOpacity, 0.25) : inactiveOpacity)),
             coreTextLayout: wordTimed
         )
         .opacity(karaoke ? 0 : 1)
@@ -2081,7 +2085,7 @@ struct NowPlayingScrubber: View {
 
     private var updatesContinuously: Bool {
         player.isPlaying && !player.isBuffering && !isDragging
-            && windowVisibility.isVisible && scenePhase != .background
+            && windowVisibility.isVisible && !windowVisibility.isLiveResizing && scenePhase != .background
     }
 
     var body: some View {
@@ -2113,7 +2117,7 @@ struct NowPlayingScrubber: View {
                     NowPlayingQualityControl.open(player: player)
                 })
                 #endif
-                .task(id: ScrubberTick(interval: interval, running: updatesContinuously)) {
+                .task(id: ScrubberTick(interval: updatesContinuously ? interval : 0, running: updatesContinuously)) {
                     guard updatesContinuously else { return }
                     while !Task.isCancelled {
                         try? await Task.sleep(for: .seconds(interval))
