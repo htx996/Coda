@@ -30,6 +30,33 @@ import Testing
     }
 
     #if os(macOS)
+    @Test func desktopResizeKeepsHiddenTabLayoutsAndUsesExactVisibleFrame() {
+        let cache = DesktopTabViewportCache()
+        let initial = CGSize(width: 1200, height: 820)
+        let home = cache.resolve(.home, viewport: initial, visible: true, compact: false, resizing: false)
+        let search = cache.resolve(.search, viewport: initial, visible: false, compact: false, resizing: false)
+        let library = cache.resolve(.library, viewport: initial, visible: false, compact: false, resizing: false)
+        #expect(home.size == initial)
+        var contentWidths = Set<CGFloat>()
+        for width in 695...1300 {
+            let viewport = CGSize(width: width, height: 800)
+            let active = cache.resolve(.home, viewport: viewport, visible: true,
+                                       compact: width < 760, resizing: true)
+            #expect(active.size == viewport)
+            #expect(active.contentWidth <= viewport.width)
+            #expect(viewport.width - active.contentWidth < 24)
+            #expect((active.contentWidth >= 700) == (viewport.width >= 700))
+            contentWidths.insert(active.contentWidth)
+            #expect(cache.resolve(.search, viewport: viewport, visible: false, compact: width < 760, resizing: true) == search)
+            #expect(cache.resolve(.library, viewport: viewport, visible: false, compact: width < 760, resizing: true) == library)
+        }
+        #expect(contentWidths.count < 30)
+        let final = CGSize(width: 1137, height: 765)
+        #expect(cache.resolve(.home, viewport: final, visible: true, compact: false, resizing: false).contentWidth == final.width)
+        let selected = cache.resolve(.search, viewport: final, visible: true, compact: false, resizing: false)
+        #expect(selected.size == final && selected.contentWidth == final.width)
+    }
+
     @Test func liveResizeStateOnlyPublishesOnTransitionsAndPreservesVisibility() {
         let state = MainWindowVisibility()
         var changes: [Bool] = []

@@ -200,6 +200,7 @@ private final class MixCloudsView: PlatformView {
         // they are stored, hence the main queue.
         MainWindowVisibility.shared.$isVisible.removeDuplicates().map { _ in }
             .merge(with: PlayerService.shared.$showNowPlaying.removeDuplicates().map { _ in },
+                   MainWindowVisibility.shared.$isLiveResizing.removeDuplicates().map { _ in },
                    NotificationCenter.default.publisher(for: .NSProcessInfoPowerStateDidChange).map { _ in })
             .receive(on: DispatchQueue.main)
             .sink { [weak self] in MainActor.assumeIsolated { self?.updateFlow() } }
@@ -414,7 +415,7 @@ private final class MixCloudsView: PlatformView {
             return
         }
         #if os(macOS)
-        let still = scrolling || offscreen || !isTabVisible || !MainWindowVisibility.shared.isVisible || PlayerService.shared.showNowPlaying
+        let still = scrolling || offscreen || MainWindowVisibility.shared.isLiveResizing || !isTabVisible || !MainWindowVisibility.shared.isVisible || PlayerService.shared.showNowPlaying
         #else
         let still = scrolling || !isTabVisible || !MainWindowVisibility.shared.isVisible || PlayerService.shared.showNowPlaying
         #endif

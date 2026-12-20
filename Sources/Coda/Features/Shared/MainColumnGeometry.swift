@@ -287,3 +287,52 @@ private final class SplitDetailBoundsProbe: UIView {
     }
 }
 #endif
+
+
+#if os(macOS)
+/// The displayed page receives the exact AppKit viewport. Offscreen tabs keep
+/// their own last layout (including the compact/wide setting), preserving
+/// navigation and scroll state without reflowing all three trees on every pixel.
+@MainActor
+final class DesktopTabViewportCache {
+    struct Layout: Equatable {
+        let size: CGSize
+        let contentWidth: CGFloat
+        let compact: Bool
+    }
+
+    private var layouts: [IOSTab: Layout] = [:]
+
+    func resolve(_ tab: IOSTab, viewport: CGSize, visible: Bool,
+                 compact: Bool, resizing: Bool) -> Layout {
+        if !visible, let retained = layouts[tab] { return retained }
+        let size = CGSize(width: max(1, viewport.width), height: max(1, viewport.height))
+        // This environment value controls expensive song-shelf/header layout,
+        // not the real view frame. Quantize it only during interactive resizing
+        // so repeated subview reconciliation is avoided. Keep the 700pt song
+        // column breakpoint exact, and restore the true width on release.
+        let width: CGFloat
+        if resizing {
+            let rounded = (size.width / 24).rounded(.down) * 24
+            width = size.width >= 700 ? max(700, rounded) : max(1, rounded)
+        } else {
+            width = size.width
+        }
+        let result = Layout(size: size, contentWidth: width, compact: compact)
+        layouts[tab] = result
+        return result
+    }
+}
+
+private struct DesktopWindowLiveResizingKey: EnvironmentKey {
+    static let defaultValue = false
+}
+
+extension EnvironmentValues {
+    /// Only transitions at the start/end of a native window-edge drag.
+    var desktopWindowLiveResizing: Bool {
+        get { self[DesktopWindowLiveResizingKey.self] }
+        set { self[DesktopWindowLiveResizingKey.self] = newValue }
+    }
+}
+#endif

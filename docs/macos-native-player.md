@@ -32,7 +32,7 @@ translation, romanization, furigana, background vocals, overlap, clicking to
 seek, manual scrolling and automatic return. Row opacity and blur are
 decorative; the blur is switched off while dragging. iOS is unchanged.
 
-The split surface records live-resize display-link cadence in the existing
+The main NSWindow records live-resize display-link cadence (all pages, one link) in the existing
 FrameMeter diagnostics under 窗口缩放. This is a diagnostic, not a benchmark
 result. Compare actual Mac frame times with the previous version using the
 same song, artwork, window size range and display. Verify cover click,
@@ -41,3 +41,21 @@ comments, annotation controls, timed and untimed lyrics, manual scroll and
 seeking, narrow-player transitions, minimized/hidden window recovery, and
 playing continuously during a drag. The current build/test environment may
 not expose a Metal device or interactive WindowServer.
+
+
+## Main window edge/corner resize
+
+The browsing shell retains each offscreen tab's last viewport and compact/wide
+mode. Only the shown page follows the real window bounds continuously.
+During a drag, its expensive inherited content-width value changes in 24pt
+steps (the song list's 700pt breakpoint remains exact); when mouse-up ends
+the native live-resize lifecycle, the actual width is restored. Window bounds,
+visible page frame and chrome positions are not quantized. Native glass uses
+a lightweight, theme-colored surface without live refraction during dragging;
+the original Liquid Glass returns at release, while controls remain mounted.
+Animated mix art also yields while the window resizes. Audio, navigation
+history, scroll positions, sound effects and EQ are not changed.
+These are code-level reductions in resize workload. Verify on the actual Mac
+with a Release build and measure frame cadence in the performance log; compare
+the same window size range and content before/after. The display link measures
+main-thread callback cadence, not compositor presentation FPS.

@@ -117,6 +117,8 @@ struct MainWindow: View {
     // and NowPlayingView observe it directly.
     @State private var artworkStore = NowPlayingArtworkStore()
     @State private var browsingViewport = BrowsingViewportSnapshot()
+    @State private var tabViewports = DesktopTabViewportCache()
+    @State private var browsingLiveResize = false
     #else
     @EnvironmentObject private var artworkStore: NowPlayingArtworkStore
     #endif
@@ -260,6 +262,11 @@ struct MainWindow: View {
             }
             // iOS shows toasts once, from IOSMainWindow, which embeds this view.
             .modifier(ToastOverlay(enabled: !playerChrome.showNowPlaying, topPadding: 12))
+            .environment(\.desktopWindowLiveResizing, browsingLiveResize)
+            .onReceive(MainWindowVisibility.shared.$isLiveResizing.removeDuplicates()) { resizing in
+                guard browsingLiveResize != resizing else { return }
+                browsingLiveResize = resizing
+            }
             #endif
     }
 
@@ -513,11 +520,11 @@ struct MainWindow: View {
     private func browsingStage(size: CGSize, topTitleInset: CGFloat, bottomCoverFlowInset: CGFloat) -> some View {
         ZStack {
             ZStack {
-                tabPage(.home, width: size.width) { HomeView() }
-                tabPage(.search, width: size.width) {
+                tabPage(.home, viewport: size) { HomeView() }
+                tabPage(.search, viewport: size) {
                     SearchView(query: "", focusRequested: $searchFocusRequested).id(accountSession.sessionRevision)
                 }
-                tabPage(.library, width: size.width) { LibraryView(showLogin: $showLogin) }
+                tabPage(.library, viewport: size) { LibraryView(showLogin: $showLogin) }
             }
             // iPad pages fill their window, which already hides a tab pushed
             // aside. Clipping here would end them at the safe area and cut
@@ -579,7 +586,7 @@ struct MainWindow: View {
 
     private func tabPage<Content: View>(
         _ tab: IOSTab,
-        width: CGFloat,
+        viewport: CGSize,
         @ViewBuilder _ content: () -> Content
     ) -> some View {
         let isShown = pagerTab == tab
@@ -588,10 +595,24 @@ struct MainWindow: View {
         let coveredByCoverFlow = (tab == selectedTab && hidesSelectedTabBehindCoverFlow)
             || (tab == leavingTab && leavingTabCoveredByCoverFlow)
         let isHidden = !isVisible || coveredByCoverFlow
-        let safeWidth = max(width, 1)
+        let safeWidth = max(viewport.width, 1)
         let slideAnimation: Animation? = leavingTab != nil && !(reduceMotion && !AppAnimation.PageSwitch.fades)
             ? AppAnimation.PageSwitch.animation : nil
-        return tabStack(tab, width: safeWidth, content)
+        #if os(macOS)
+        // Keep the retained, invisible navigation stacks at their last viewport.
+        // Only the visible tab needs to reflow when the user drags the window edge.
+        let layout = tabViewports.resolve(tab, viewport: viewport, visible: isContentVisible,
+                                          compact: compactWindowLayout, resizing: browsingLiveResize)
+        let stack = tabStack(tab, width: layout.contentWidth, compact: layout.compact, content)
+            .environment(\.compactWindowLayout, layout.compact)
+            .frame(width: layout.size.width, height: layout.size.height, alignment: .topLeading)
+            // An old, larger hidden stack must not influence the window's actual size.
+            .frame(width: max(1, viewport.width), height: max(1, viewport.height), alignment: .topLeading)
+            .clipped()
+        #else
+        let stack = tabStack(tab, width: safeWidth, compact: compactWindowLayout, content)
+        #endif
+        return stack
             // A constant reference: switching pages must not change the environment.
             .environment(\.tabVisibility, tabVisibility[tab])
             .onAppear { tabVisibility[tab]?.set(isContentVisible) }
@@ -612,6 +633,7 @@ struct MainWindow: View {
     private func tabStack<Content: View>(
         _ tab: IOSTab,
         width: CGFloat,
+        compact: Bool,
         @ViewBuilder _ content: () -> Content
     ) -> some View {
         let path = binding(for: tab)
@@ -637,8 +659,8 @@ struct MainWindow: View {
             guard !path.wrappedValue.isEmpty else { return }
             path.wrappedValue.removeLast()
         })
-        .safeAreaInset(edge: .bottom, spacing: compactWindowLayout ? Theme.Layout.FloatingChrome.extraPadding : 0) {
-            if compactWindowLayout {
+        .safeAreaInset(edge: .bottom, spacing: compact ? Theme.Layout.FloatingChrome.extraPadding : 0) {
+            if compact {
                 Color.clear.frame(height: compactBottomChromeHeight)
             }
         }
@@ -981,6 +1003,8 @@ struct MainWindowConfigurator: NSViewRepresentable {
         private var windowObservers: [NSObjectProtocol] = []
         private var fullScreenUpdate: Task<Void, Never>?
         private var titlebarMouseMonitor: Any?
+        private var resizeLink: CADisplayLink?
+        private let resizeTarget = WindowResizeTickTarget()
         var showsNavigationBar = false
         var onFullScreenChange: (Bool) -> Void = { _ in }
 
@@ -1035,7 +1059,7 @@ struct MainWindowConfigurator: NSViewRepresentable {
             observeFullScreenChanges(of: window)
             observeWindowVisibility(of: window)
             observeLiveResize(of: window)
-            MainWindowVisibility.shared.setLiveResizing(window.inLiveResize)
+            applyLiveResize(window.inLiveResize)
             refreshWindowVisibility()
         }
 
@@ -1048,7 +1072,7 @@ struct MainWindowConfigurator: NSViewRepresentable {
             if let titlebarMouseMonitor { NSEvent.removeMonitor(titlebarMouseMonitor) }
             titlebarMouseMonitor = nil
             if let window {
-                MainWindowVisibility.shared.setLiveResizing(false)
+                applyLiveResize(false)
                 if window.delegate === self { window.delegate = forwardee }
                 if AppDelegate.shared?.mainWindow === window { AppDelegate.shared?.mainWindow = nil }
             }
@@ -1151,9 +1175,39 @@ struct MainWindowConfigurator: NSViewRepresentable {
                 ) { [weak self, weak window] _ in
                     MainActor.assumeIsolated {
                         guard let self, let window, self.window === window else { return }
-                        MainWindowVisibility.shared.setLiveResizing(resizing)
+                        self.applyLiveResize(resizing)
                     }
                 })
+            }
+        }
+
+        /// Measure the entire window (not just the immersive player) during
+        /// AppKit's interactive edge/corner resize tracking loop.
+        private func applyLiveResize(_ resizing: Bool) {
+            MainWindowVisibility.shared.setLiveResizing(resizing)
+            if resizing {
+                guard resizeLink == nil, let window else { return }
+                resizeTarget.owner = self
+                let link = window.displayLink(target: resizeTarget,
+                    selector: #selector(WindowResizeTickTarget.tick(_:)))
+                link.add(to: .main, forMode: .common)
+                resizeLink = link
+            } else {
+                if let link = resizeLink {
+                    FrameMeter.forget(link)
+                    link.invalidate()
+                    resizeLink = nil
+                }
+                refreshWindowVisibility()
+            }
+        }
+
+        @MainActor
+        private final class WindowResizeTickTarget: NSObject {
+            weak var owner: Coordinator?
+            @objc func tick(_ link: CADisplayLink) {
+                guard owner != nil else { link.invalidate(); return }
+                FrameMeter.record("窗口缩放", link: link)
             }
         }
 
@@ -1194,7 +1248,9 @@ struct MainWindowConfigurator: NSViewRepresentable {
 
         func windowDidResize(_ notification: Notification) {
             forwardee?.windowDidResize?(notification)
-            refreshWindowVisibility()
+            // Occlusion changes have their own notifications. Do not query the
+            // WindowServer again for every intermediate frame of a drag.
+            if window?.inLiveResize != true { refreshWindowVisibility() }
         }
 
         // Hide instead of close; keep the scene alive.

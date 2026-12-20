@@ -143,8 +143,6 @@ final class DesktopSplitPlayerNativeView: NSView {
     private var hosts: [NSHostingView<AnyView>] = []
     private var revision: DesktopSplitPlayerSurface.Revision?
     private var contrast = false
-    private var resizeLink: CADisplayLink?
-    private let resizeTarget = ResizeTickTarget()
 
     override var isFlipped: Bool { true }
 
@@ -157,7 +155,6 @@ final class DesktopSplitPlayerNativeView: NSView {
         layer?.backgroundColor = NSColor.clear.cgColor
         addSubview(cover)
         cover.setAccessibilityIdentifier("splitPlayerArtwork")
-        resizeTarget.owner = self
     }
 
     convenience init() { self.init(frame: .zero) }
@@ -218,47 +215,7 @@ final class DesktopSplitPlayerNativeView: NSView {
         if view.frame != frame { view.frame = frame }
     }
 
-    override func viewWillStartLiveResize() {
-        super.viewWillStartLiveResize()
-        startResizeMeter()
-    }
 
-    private func startResizeMeter() {
-        guard resizeLink == nil, window != nil else { return }
-        let link = displayLink(target: resizeTarget, selector: #selector(ResizeTickTarget.tick(_:)))
-        link.add(to: .main, forMode: .common)
-        resizeLink = link
-    }
-
-    override func viewDidEndLiveResize() {
-        super.viewDidEndLiveResize()
-        stopResizeMeter()
-    }
-
-    override func viewDidMoveToWindow() {
-        super.viewDidMoveToWindow()
-        if window == nil { stopResizeMeter() }
-        else if window?.inLiveResize == true { startResizeMeter() }
-    }
-
-    private func stopResizeMeter() {
-        if let link = resizeLink {
-            FrameMeter.forget(link)
-            link.invalidate()
-            resizeLink = nil
-        }
-    }
-
-    deinit { resizeLink?.invalidate() }
-
-    @MainActor
-    private final class ResizeTickTarget: NSObject {
-        weak var owner: DesktopSplitPlayerNativeView?
-        @objc func tick(_ link: CADisplayLink) {
-            guard owner != nil else { link.invalidate(); return }
-            FrameMeter.record("窗口缩放", link: link)
-        }
-    }
 }
 
 /// Cached cover contents, a fixed rounded shadow path and a layer transform
