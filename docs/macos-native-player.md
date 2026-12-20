@@ -5,7 +5,12 @@ The existing split geometry still supplies the cover, control, footer and
 right content dimensions. These are set directly without requesting intrinsic
 fitting sizes from the full SwiftUI player. The cover is a CALayer with cached
 image content, a rounded clip and an explicit shadow path. The original Metal
-artwork flow remains a native child and retains its live-resize gating.
+artwork flow remains a single native surface with live-resize gating. It is
+hosted as a separate full-window sibling behind the foreground rather than
+inside the clipped, safe-area-sized native controls view. This lets the
+transparent macOS titlebar display the artwork flow behind the standard
+window buttons instead of revealing the browsing toolbar, while preserving
+the previous foreground layout and handle clearance.
 
 Metadata (including the active sound effect and More button), quality /
 scrubbing controls, transport, volume, device routing, playlist/queue/comments

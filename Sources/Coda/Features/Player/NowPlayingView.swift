@@ -94,9 +94,11 @@ struct NowPlayingView: View {
                 NowPlayingTouchShield()
                     .ignoresSafeArea()
                 #endif
-                #if os(iOS)
+                // Keep the Metal artwork surface outside the native controls
+                // container. It follows the window's full safe-area-ignoring
+                // bounds, including the transparent macOS titlebar; the
+                // foreground retains the original titlebar clearance.
                 backdrop(size: geo.size)
-                #endif
 
                 #if os(iOS)
                 if usesPortraitLayout(size: geo.size) {
@@ -1299,8 +1301,7 @@ struct NowPlayingView: View {
                             annotation: settings.lyricsAnnotation, translation: settings.showLyricsTranslation,
                             reduceMotion: reducePlayerMotion, metadataHeight: iPadMetadataHeight,
                             compact: compact, compactContent: compactContent),
-            artwork: artworkImage, artworkKey: player.currentTrack?.album.picUrl,
-            artworkColors: colors, playing: player.isPlaying, darkBackground: backgroundColorScheme == .dark,
+            artwork: artworkImage, playing: player.isPlaying,
             albumName: albumID == nil ? nil : album?.name,
             openAlbum: albumID.map { id in { openTrackDestination(.album(id)) } },
             islands: {

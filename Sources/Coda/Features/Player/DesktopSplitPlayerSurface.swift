@@ -93,7 +93,7 @@ struct DesktopSplitPlayerFrames: Equatable {
     }
 }
 
-/// The native surface owns geometry and the retained artwork renderer. Keep
+/// The native foreground owns geometry and the retained artwork cover. Keep
 /// complex existing controls in small independent hosting islands so menus,
 /// focus, accessibility and sound-effect bindings are not reimplemented.
 struct DesktopSplitPlayerSurface: NSViewRepresentable {
@@ -111,10 +111,7 @@ struct DesktopSplitPlayerSurface: NSViewRepresentable {
 
     let revision: Revision
     let artwork: NSImage?
-    let artworkKey: String?
-    let artworkColors: ArtworkColors
     let playing: Bool
-    let darkBackground: Bool
     let albumName: String?
     let openAlbum: (() -> Void)?
     /// The order matches the native frame list.
@@ -122,8 +119,6 @@ struct DesktopSplitPlayerSurface: NSViewRepresentable {
 
     @Environment(\.colorSchemeContrast) private var contrast
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @Environment(\.scenePhase) private var scenePhase
-    @ObservedObject private var visibility = MainWindowVisibility.shared
 
     func makeNSView(context: Context) -> DesktopSplitPlayerNativeView {
         DesktopSplitPlayerNativeView()
@@ -137,16 +132,13 @@ struct DesktopSplitPlayerSurface: NSViewRepresentable {
         view.update(revision: revision, contrast: contrast == .increased) {
             islands().map { AnyView($0.environment(\.self, context.environment)) }
         }
-        view.updateArtwork(image: artwork, key: artworkKey, colors: artworkColors,
-                           playing: playing, running: playing && visibility.isVisible && scenePhase != .background && !reduceMotion,
-                           dark: darkBackground, contrast: contrast == .increased, reduceMotion: reduceMotion,
+        view.updateArtwork(image: artwork, playing: playing, reduceMotion: reduceMotion,
                            albumName: albumName, openAlbum: openAlbum)
     }
 }
 
 @MainActor
 final class DesktopSplitPlayerNativeView: NSView {
-    private let background = FluidBackgroundNativeView(frame: .zero)
     private let cover = DesktopPlayerArtworkView(frame: .zero)
     private var hosts: [NSHostingView<AnyView>] = []
     private var revision: DesktopSplitPlayerSurface.Revision?
@@ -159,8 +151,10 @@ final class DesktopSplitPlayerNativeView: NSView {
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
         wantsLayer = true
+        // The full-window Metal background is a sibling below this foreground.
+        // This view can clip its controls without clipping the titlebar fill.
         layer?.masksToBounds = true
-        addSubview(background)
+        layer?.backgroundColor = NSColor.clear.cgColor
         addSubview(cover)
         cover.setAccessibilityIdentifier("splitPlayerArtwork")
         resizeTarget.owner = self
@@ -189,15 +183,12 @@ final class DesktopSplitPlayerNativeView: NSView {
         needsLayout = true
     }
 
-    func updateArtwork(image: NSImage?, key: String?, colors: ArtworkColors,
-                       playing: Bool, running: Bool, dark: Bool, contrast: Bool, reduceMotion: Bool,
+    func updateArtwork(image: NSImage?, playing: Bool, reduceMotion: Bool,
                        albumName: String?, openAlbum: (() -> Void)?) {
         cover.openAlbum = openAlbum
         cover.setAccessibilityLabel(albumName.map { "打开专辑：" + $0 } ?? "专辑封面")
         cover.setAccessibilityRole(openAlbum == nil ? .image : .button)
         cover.update(image: image, playing: playing, reduceMotion: reduceMotion)
-        background.update(artwork: image, artworkKey: key, colors: colors, running: running,
-                          dark: dark, increasedContrast: contrast, reduceMotion: reduceMotion)
     }
 
     override func layout() {
@@ -208,7 +199,6 @@ final class DesktopSplitPlayerNativeView: NSView {
                                               compactContent: revision?.compactContent ?? false)
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        setFrame(background, bounds)
         if cover.isHidden == frames.showsArtwork { cover.isHidden = !frames.showsArtwork }
         setFrame(cover, frames.artwork)
         let areas = [frames.metadata, frames.progress, frames.transport, frames.volume,

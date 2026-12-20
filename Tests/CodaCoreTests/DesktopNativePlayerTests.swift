@@ -36,7 +36,11 @@ import Testing
             #expect(surface.subviews.map(ObjectIdentifier.init) == original)
         }
         #expect(builds == 1)
-        #expect(surface.subviews.count == 9) // Metal, cover, seven small hosts.
+        #expect(surface.subviews.count == 8) // Cover and seven small foreground hosts.
+        // The clipped layout must remain transparent and must not own a
+        // second Metal surface; the sibling backdrop covers the titlebar.
+        #expect(surface.layer?.backgroundColor?.alpha == 0)
+        #expect(!surface.subviews.contains { $0 is FluidBackgroundNativeView })
         var compact = revision
         compact.compact = true
         surface.update(revision: compact, contrast: false) { (0..<7).map { _ in AnyView(Color.clear) } }
