@@ -1593,8 +1593,8 @@ private struct ActiveSoundEffectButton: View {
                 .fixedSize(horizontal: true, vertical: false)
                 .padding(.horizontal, 10)
                 .padding(.vertical, 6)
-                .background(.white.opacity(0.14), in: Capsule())
-                .contentShape(Capsule())
+                // Text-only appearance; the invisible hit area remains padded.
+                .contentShape(Rectangle())
         }
         .buttonStyle(.pressable)
         .popover(isPresented: $panel.presentation(at: .activeEffect), arrowEdge: .bottom) {
