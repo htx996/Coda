@@ -455,7 +455,7 @@ private struct AppleMusicCapsuleScrubber: View {
 
     private var updatesContinuously: Bool {
         player.isPlaying && !player.isBuffering && !isDragging && !player.showNowPlaying
-            && windowVisibility.isVisible && scenePhase != .background
+            && windowVisibility.isVisible && !windowVisibility.isLiveResizing && scenePhase != .background
     }
 
     var body: some View {
@@ -488,7 +488,7 @@ private struct AppleMusicCapsuleScrubber: View {
             // bottom strip from stealing finger taps aimed at the track title.
             .gesture(scrubGesture(width: width, minimumDistance: 6))
             #endif
-            .task(id: TickKey(running: updatesContinuously, width: Int(width))) {
+            .task(id: TickKey(running: updatesContinuously, width: updatesContinuously ? Int(width) : 0)) {
                 guard updatesContinuously else { return }
                 let interval = max(0.15, min(0.5, (player.duration > 0 ? player.duration / width : 0.25)))
                 while !Task.isCancelled {

@@ -559,6 +559,20 @@ private final class FluidBackgroundLinkTarget: NSObject {
     @objc func step(_ link: CADisplayLink) { view?.step(link) }
 }
 
+/// The last Metal drawable can be stretched by Core Animation while the
+/// window is dragged. No drawable storage changes until the final bounds.
+enum FluidBackgroundDrawableSizing {
+    static func requestedSize(bounds: CGSize, limit: CGFloat,
+                              current: CGSize, resizing: Bool) -> CGSize? {
+        guard !resizing, bounds.width.isFinite, bounds.height.isFinite,
+              bounds.width > 0, bounds.height > 0, limit > 0 else { return nil }
+        let fit = min(1, limit / max(bounds.width, bounds.height))
+        let size = CGSize(width: max(1, (bounds.width * fit).rounded()),
+                          height: max(1, (bounds.height * fit).rounded()))
+        return size == current ? nil : size
+    }
+}
+
 @MainActor
 final class FluidBackgroundNativeView: PlatformView {
     private var renderer: ArtworkFlowRenderer?
@@ -588,6 +602,19 @@ final class FluidBackgroundNativeView: PlatformView {
     private var dark: Float = 0
     private var targetDark: Float = 0
     private var increasedContrast = false
+    private var fallbackColors: ArtworkColors?
+    private var fallbackDark: Bool?
+    #if os(macOS)
+    private var interactiveResize = false
+    #endif
+
+    private var resizing: Bool {
+        #if os(macOS)
+        interactiveResize
+        #else
+        false
+        #endif
+    }
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -665,13 +692,17 @@ final class FluidBackgroundNativeView: PlatformView {
         self.increasedContrast = increasedContrast
         targetDark = dark ? 1 : 0
         if reduceMotion || window == nil { self.dark = targetDark }
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
-        fallback.colors = [PlatformColor(colors.primary).cgColor, PlatformColor(colors.secondary).cgColor]
-        fallback.startPoint = .zero
-        fallback.endPoint = CGPoint(x: 1, y: 1)
-        fallback.opacity = dark ? 0.73 : 0.98
-        CATransaction.commit()
+        if fallbackColors != colors || fallbackDark != dark {
+            fallbackColors = colors
+            fallbackDark = dark
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            fallback.colors = [PlatformColor(colors.primary).cgColor, PlatformColor(colors.secondary).cgColor]
+            fallback.startPoint = .zero
+            fallback.endPoint = CGPoint(x: 1, y: 1)
+            fallback.opacity = dark ? 0.73 : 0.98
+            CATransaction.commit()
+        }
         if let artwork {
             let id = ObjectIdentifier(artwork)
             if id != artworkID, let image = artwork.cgImageRef {
@@ -702,7 +733,29 @@ final class FluidBackgroundNativeView: PlatformView {
     #if os(macOS)
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
     override func layout() { super.layout(); layoutSurface() }
-    override func viewDidMoveToWindow() { super.viewDidMoveToWindow(); updateLink(); drawFrame() }
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        interactiveResize = window?.inLiveResize ?? false
+        updateLink()
+        drawFrame()
+    }
+
+    override func viewWillStartLiveResize() {
+        super.viewWillStartLiveResize()
+        interactiveResize = true
+        // Freeze the last composited background rather than competing with the
+        // window compositor. The layer still responds to changing bounds.
+        updateLink()
+    }
+
+    override func viewDidEndLiveResize() {
+        super.viewDidEndLiveResize()
+        interactiveResize = false
+        layoutSurface()
+        // Also redraw when the final aspect ratio matches the previous one.
+        needsFrame = true
+        updateLink()
+    }
     #else
     override func point(inside point: CGPoint, with event: UIEvent?) -> Bool { false }
     override func layoutSubviews() { super.layoutSubviews(); layoutSurface() }
@@ -717,12 +770,11 @@ final class FluidBackgroundNativeView: PlatformView {
         CATransaction.commit()
         guard let surface, bounds.width > 0, bounds.height > 0 else { return }
         let limit: CGFloat = ProcessInfo.processInfo.isLowPowerModeEnabled ? 640 : 960
-        let fit = min(1, limit / max(bounds.width, bounds.height))
-        let size = CGSize(width: max(1, (bounds.width * fit).rounded()),
-                          height: max(1, (bounds.height * fit).rounded()))
-        // Reassigning drawableSize on every SwiftUI layout invalidates drawable
-        // storage even when a slide changes only the position of the player.
-        guard surface.drawableSize != size else { return }
+        // During a native drag keep the existing drawable storage even when
+        // the aspect ratio changes. Core Animation scales the retained frame.
+        guard let size = FluidBackgroundDrawableSizing.requestedSize(
+            bounds: bounds.size, limit: limit, current: surface.drawableSize,
+            resizing: resizing) else { return }
         #if os(iOS)
         // A new drawable stays black until its frame is presented. While the
         // window turns, keep the current frame stretched to the new bounds and
@@ -742,7 +794,7 @@ final class FluidBackgroundNativeView: PlatformView {
             return
         }
         #endif
-        guard window != nil, surface != nil, current != nil,
+        guard !resizing, window != nil, surface != nil, current != nil,
               running || needsFrame || previous != nil || abs(dark - targetDark) > 0.001
                 || (!reducedMotion && !motion.isAtRest) else {
             link?.invalidate()
@@ -763,6 +815,7 @@ final class FluidBackgroundNativeView: PlatformView {
     }
 
     fileprivate func step(_ display: CADisplayLink) {
+        guard !resizing else { return }
         FrameMeter.record("动态背景", link: display)
         let now = CACurrentMediaTime()
         guard let lastTime else { self.lastTime = now; return }
@@ -788,7 +841,7 @@ final class FluidBackgroundNativeView: PlatformView {
         #if os(iOS)
         guard UIApplication.shared.applicationState != .background else { return }
         #endif
-        guard window != nil, let renderer, let surface, let current,
+        guard !resizing, window != nil, let renderer, let surface, let current,
               bounds.width > 0, bounds.height > 0 else { return }
         let blend = transitionStart.map { min(1, max(0, (CACurrentMediaTime() - $0) / 0.6)) } ?? 1
         let uniforms = ArtworkFlowRenderer.Uniforms(size: SIMD2(Float(bounds.width), Float(bounds.height)),

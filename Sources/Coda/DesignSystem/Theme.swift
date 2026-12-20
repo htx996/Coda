@@ -286,6 +286,9 @@ private struct CompatibleGlassSurface<S: Shape>: ViewModifier {
     let shape: S
     let interactive: Bool
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    #if os(macOS)
+    @Environment(\.desktopWindowLiveResizing) private var resizing
+    #endif
 
     @ViewBuilder
     func body(content: Content) -> some View {
@@ -302,7 +305,17 @@ private struct CompatibleGlassSurface<S: Shape>: ViewModifier {
         content.modifier(LegacyGlassSurface(shape: shape, interactive: interactive))
         #elseif os(macOS)
         if #available(macOS 26.0, *) {
-            content.glassEffect(interactive ? .regular.interactive() : .regular, in: shape)
+            // Keep the controls, geometry and hit targets live, but do not
+            // resample the moving page beneath every floating glass surface
+            // at every resize tick. Restore native Liquid Glass on mouse-up.
+            content
+                .background {
+                    if resizing {
+                        shape.fill(Platform.windowBackgroundColor.opacity(0.94))
+                    }
+                }
+                .glassEffect(resizing ? .identity : (interactive ? .regular.interactive() : .regular), in: shape)
+                .animation(nil, value: resizing)
         } else {
             content.modifier(LegacyGlassSurface(shape: shape, interactive: interactive))
         }

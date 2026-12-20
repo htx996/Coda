@@ -32,6 +32,14 @@ final class MainWindowVisibility: ObservableObject {
     /// system scales and snapshots the window then, so offscreen effects such
     /// as the lyric blur step aside while per-frame animation continues.
     @Published private(set) var isActive = true
+    /// Interactive Mac window resizing temporarily yields nonessential
+    /// render work to AppKit. It does not change playback or visibility.
+    @Published private(set) var isLiveResizing = false
+
+    func setLiveResizing(_ resizing: Bool) {
+        guard isLiveResizing != resizing else { return }
+        isLiveResizing = resizing
+    }
 
     #if os(iOS)
     private var observers: [NSObjectProtocol] = []

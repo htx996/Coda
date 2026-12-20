@@ -273,7 +273,7 @@ final class AudioPlaybackDeck: NSObject, @preconcurrency AudioPlayerDelegate {
 
 
 /// The deck's three-band hand-over EQ (MeloX `AudioEqualizerProcessor`,
-/// without the user equalizer Coda does not offer).
+/// independent of the user EQ in the PCM render path).
 @MainActor
 final class AutoMixEqualizerProcessor {
     private var equalizer: AVAudioUnitEQ?

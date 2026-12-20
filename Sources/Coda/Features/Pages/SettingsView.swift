@@ -9,6 +9,7 @@ enum SettingsPage: Hashable {
     case shortcuts
     #endif
     case autoMix
+    case soundEffects
     case customSources
     case plugins
     case storage
@@ -49,6 +50,7 @@ struct SettingsView: View {
                 SettingsPageLink(page: .general, title: "通用", systemImage: "gearshape")
                 #endif
                 AutoMixSettingsLink()
+                SoundEffectsSettingsLink()
             }
 
             Section {
@@ -85,6 +87,7 @@ struct SettingsPageView: View {
         case .shortcuts: ShortcutSettingsView()
         #endif
         case .autoMix: AutoMixSettingsPage()
+        case .soundEffects: SoundEffectsSettingsPage()
         case .customSources: CustomSourcesSettingsPage()
         case .plugins: PluginsView()
         case .storage: StorageSettingsPage()
@@ -314,5 +317,147 @@ private struct AboutSettingsPage: View {
         SettingsPageForm { AboutSections(showsDisclaimer: $showsDisclaimer) }
             .sheet(isPresented: $showsDisclaimer) { DisclaimerView() }
             .settingsPageTitle("关于")
+    }
+}
+
+
+private struct SoundEffectsSettingsLink: View {
+    @ObservedObject private var effects = CodaSoundEffects.shared
+    var body: some View {
+        SettingsPageLink(page: .soundEffects, title: "音效与均衡器", systemImage: "slider.horizontal.3") {
+            Text(effects.selected.name)
+                .lineLimit(1)
+        }
+    }
+}
+
+private struct SoundEffectsSettingsPage: View {
+    @ObservedObject private var effects = CodaSoundEffects.shared
+
+    var body: some View {
+        let content = SoundEffectsFormContent(effects: effects)
+        SettingsPageForm {
+            content.current
+            content.equalizer
+            content.presets
+        }
+        .settingsPageTitle("音效与均衡器")
+    }
+}
+
+/// Reuses the same settings and actions as the Settings page, inside a native
+/// SwiftUI in-window panel. Switching tabs never changes the active preset.
+#if os(macOS)
+struct NowPlayingSoundEffectsPopover: View {
+    @ObservedObject private var effects = CodaSoundEffects.shared
+    @State private var tab: Tab = .presets
+    let onClose: () -> Void
+
+    private enum Tab: Hashable { case presets, equalizer }
+
+    var body: some View {
+        let content = SoundEffectsFormContent(effects: effects)
+        VStack(spacing: 12) {
+            HStack {
+                Text("音效").font(.headline)
+                Spacer()
+                Button("完成", action: onClose)
+                    .keyboardShortcut(.cancelAction)
+            }
+            Picker("音效与均衡器", selection: $tab) {
+                Text("音效").tag(Tab.presets)
+                Text("均衡器").tag(Tab.equalizer)
+            }
+            .pickerStyle(.segmented)
+            .labelsHidden()
+
+            Form {
+                content.current
+                if tab == .presets {
+                    content.presets
+                } else {
+                    content.equalizer
+                }
+            }
+            .formStyle(.grouped)
+            .accessibilityIdentifier("nowPlayingSoundEffectsForm")
+        }
+        .padding(16)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .accessibilityIdentifier("nowPlayingSoundEffectsPopover")
+    }
+}
+#endif
+
+/// One way of determining selection and editing the EQ for both entry points.
+@MainActor
+private struct SoundEffectsFormContent {
+    let effects: CodaSoundEffects
+
+    var current: some View {
+        Section("当前音效") {
+            HStack {
+                Text(effects.selected.name).fontWeight(.medium)
+                Spacer()
+                Button("原声") { effects.select(.original) }
+                    .disabled(effects.selected.id == CodaSoundEffectPreset.original.id)
+                    .accessibilityIdentifier("soundEffectsOriginal")
+            }
+            Text(effects.selected.description).font(.caption).foregroundStyle(.secondary)
+        }
+    }
+
+    var equalizer: some View {
+        Section("均衡器（10 段）") {
+            ForEach(0..<CodaEqualizerConfiguration.bandCount, id: \.self) { index in
+                HStack(spacing: 12) {
+                    Text(frequencyLabel(index)).font(.caption.monospacedDigit()).frame(width: 48, alignment: .leading)
+                    Slider(value: Binding(get: { Double(effects.displayedGains[index]) },
+                                          set: { effects.setGain(Float($0), at: index) }),
+                           in: -12...12, step: 0.5)
+                        .accessibilityLabel(frequencyLabel(index))
+                    Text(String(format: "%+.1f dB", effects.displayedGains[index]))
+                        .font(.caption.monospacedDigit()).frame(width: 68, alignment: .trailing)
+                }
+            }
+            Button("重置均衡器") { effects.resetCustom() }
+            presetButton(.custom)
+        }
+    }
+
+    @ViewBuilder var presets: some View {
+        Section("EQ 预设") {
+            ForEach(CodaSoundEffectPreset.equalizers) { preset in
+                presetButton(preset)
+            }
+        }
+        Section("空间与音色") {
+            ForEach(CodaSoundEffectPreset.convolutions) { preset in
+                presetButton(preset)
+            }
+        }
+    }
+
+    private func frequencyLabel(_ index: Int) -> String {
+        let f = Int(CodaEqualizerConfiguration.frequencies[index])
+        return f >= 1000 ? "\(f / 1000) kHz" : "\(f) Hz"
+    }
+
+    private func presetButton(_ preset: CodaSoundEffectPreset) -> some View {
+        Button { effects.select(preset) } label: {
+            HStack {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(preset.name).foregroundStyle(.primary)
+                    Text(preset.description).font(.caption).foregroundStyle(.secondary)
+                }
+                Spacer()
+                if effects.selected.id == preset.id { Image(systemName: "checkmark").foregroundStyle(Color.accentColor) }
+            }
+            .padding(.vertical, 3)
+            .contentShape(Rectangle())
+            .accessibilityAddTraits(effects.selected.id == preset.id ? .isSelected : [])
+        }
+        .buttonStyle(.plain)
+        .accessibilityIdentifier("soundEffect.\(preset.id)")
     }
 }
