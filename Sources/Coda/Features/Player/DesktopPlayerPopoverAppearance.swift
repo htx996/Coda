@@ -18,21 +18,15 @@ extension EnvironmentValues {
 private struct DesktopReadablePlayerPopover: ViewModifier {
     @Environment(\.colorScheme) private var inheritedScheme
     @Environment(\.desktopPlayerPopoverColorScheme) private var windowScheme
-    @Environment(\.colorSchemeContrast) private var contrast
-    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
-
     func body(content: Content) -> some View {
-        let scheme = windowScheme ?? inheritedScheme
-        // Keep the native popover's material, arrow and focus behavior. A
-        // small neutral backing limits artwork interference without painting
-        // a second custom glass surface. Increased Contrast has more backing.
-        let backing = scheme == .light ? Color.white : Color.black
+        // Let the native presentation own the material, tint, stroke,
+        // vibrancy, shadow and accessibility transparency settings.
+        // Only the foreground's semantic appearance needs to escape the
+        // immersive player's deliberately dark SwiftUI environment.
         content
             .foregroundStyle(.primary)
             .tint(Theme.accent)
-            .background(backing.opacity(reduceTransparency ? 1 : contrast == .increased ? 0.72 : 0.24))
-            .environment(\.colorScheme, scheme)
-            .preferredColorScheme(scheme)
+            .environment(\.colorScheme, windowScheme ?? inheritedScheme)
     }
 }
 
@@ -41,8 +35,30 @@ extension View {
         modifier(DesktopReadablePlayerPopover())
     }
 }
-/// Keep the binding inside the native presentation's own SwiftUI graph. The
-/// ellipsis remains its anchor when the menu switches to sound effects.
+extension Binding where Value == NowPlayingMorePanel? {
+    /// A delayed system dismissal of the other popover must not close this one.
+    func presentation(at anchor: NowPlayingPopoverAnchor) -> Binding<Bool> {
+        Binding<Bool>(get: { wrappedValue?.anchor == anchor },
+                set: { presented in
+                    if !presented {
+                        wrappedValue = NowPlayingMorePanel.dismissed(wrappedValue, from: anchor)
+                    }
+                })
+    }
+}
+
+struct DesktopSoundEffectsPopoverContent: View {
+    let onClose: () -> Void
+
+    var body: some View {
+        NowPlayingSoundEffectsPopover(onClose: onClose)
+            .frame(width: NowPlayingMorePanel.soundEffects.preferredSize.width,
+                   height: NowPlayingMorePanel.soundEffects.preferredSize.height)
+            .desktopReadablePlayerPopover()
+    }
+}
+
+/// The ellipsis remains the anchor when its menu switches to sound effects.
 struct DesktopNowPlayingPopoverContent<MenuContent: View>: View {
     @Binding var panel: NowPlayingMorePanel?
     @ViewBuilder let menu: () -> MenuContent
@@ -50,15 +66,15 @@ struct DesktopNowPlayingPopoverContent<MenuContent: View>: View {
     var body: some View {
         Group {
             if panel == .soundEffects {
-                NowPlayingSoundEffectsPopover { panel = nil }
-                    .frame(width: NowPlayingMorePanel.soundEffects.preferredSize.width,
-                           height: NowPlayingMorePanel.soundEffects.preferredSize.height)
+                DesktopSoundEffectsPopoverContent {
+                    panel = NowPlayingMorePanel.dismissed(panel, from: .more)
+                }
             } else {
                 menu()
                     .frame(width: NowPlayingMorePanel.menu.preferredSize.width)
+                    .desktopReadablePlayerPopover()
             }
         }
-        .desktopReadablePlayerPopover()
     }
 }
 #endif

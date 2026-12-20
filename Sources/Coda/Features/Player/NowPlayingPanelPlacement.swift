@@ -1,13 +1,36 @@
 import Foundation
 
+/// Each popover is presented from its own native button, not a remote
+/// anchor. Native dismissal callbacks must only clear their own presentation.
+enum NowPlayingPopoverAnchor: Equatable {
+    case more
+    case activeEffect
+}
+
 enum NowPlayingMorePanel: Equatable {
     case menu
     case soundEffects
+    case activeSoundEffect
+
+    var anchor: NowPlayingPopoverAnchor {
+        self == .activeSoundEffect ? .activeEffect : .more
+    }
+
+    var isSoundEffects: Bool { self != .menu }
+
+    static func toggled(_ panel: Self?, from anchor: NowPlayingPopoverAnchor) -> Self? {
+        if panel?.anchor == anchor { return nil }
+        return anchor == .more ? .menu : .activeSoundEffect
+    }
+
+    static func dismissed(_ panel: Self?, from anchor: NowPlayingPopoverAnchor) -> Self? {
+        panel?.anchor == anchor ? nil : panel
+    }
 
     var preferredSize: CGSize {
         switch self {
         case .menu: return CGSize(width: 286, height: 360)
-        case .soundEffects: return CGSize(width: 420, height: 520)
+        case .soundEffects, .activeSoundEffect: return CGSize(width: 420, height: 520)
         }
     }
 }

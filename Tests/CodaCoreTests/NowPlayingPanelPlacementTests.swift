@@ -3,6 +3,31 @@ import Testing
 @testable import CodaCore
 
 @Suite struct NowPlayingPanelPlacementTests {
+    @Test func activeEffectButtonTogglesFromItsOwnAnchor() {
+        let opened = NowPlayingMorePanel.toggled(nil, from: .activeEffect)
+        #expect(opened == .activeSoundEffect)
+        #expect(opened?.isSoundEffects == true)
+        #expect(opened?.anchor == .activeEffect)
+        #expect(NowPlayingMorePanel.toggled(opened, from: .activeEffect) == nil)
+        #expect(NowPlayingMorePanel.toggled(nil, from: .activeEffect) == opened)
+    }
+
+    @Test func ellipsisKeepsItsAnchorWhenSwitchingToSoundEffects() {
+        #expect(NowPlayingMorePanel.toggled(nil, from: .more) == .menu)
+        #expect(NowPlayingMorePanel.soundEffects.anchor == .more)
+        #expect(NowPlayingMorePanel.toggled(.soundEffects, from: .more) == nil)
+        #expect(NowPlayingMorePanel.toggled(.soundEffects, from: .activeEffect) == .activeSoundEffect)
+        #expect(NowPlayingMorePanel.toggled(.activeSoundEffect, from: .more) == .menu)
+    }
+
+    @Test func staleDismissalCannotCloseTheOtherAnchor() {
+        #expect(NowPlayingMorePanel.dismissed(.activeSoundEffect, from: .more) == .activeSoundEffect)
+        #expect(NowPlayingMorePanel.dismissed(.soundEffects, from: .activeEffect) == .soundEffects)
+        #expect(NowPlayingMorePanel.dismissed(.activeSoundEffect, from: .activeEffect) == nil)
+        #expect(NowPlayingMorePanel.dismissed(.soundEffects, from: .more) == nil)
+        #expect(NowPlayingMorePanel.dismissed(nil, from: .activeEffect) == nil)
+    }
+
     @Test func menuUsesAvailableSpaceAboveInsteadOfCrossingBottom() {
         let size = CGSize(width: 1200, height: 680)
         let anchor = CGRect(x: 440, y: 468, width: 40, height: 40)

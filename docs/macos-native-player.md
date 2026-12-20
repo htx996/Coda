@@ -16,12 +16,16 @@ Metadata (including the active sound effect and More button), quality /
 scrubbing controls, transport, volume, device routing, playlist/queue/comments
 and the footers keep their existing SwiftUI implementation inside small,
 independently sized hosting views. No audio engine, EQ, account, panel
-selection, or navigation state is duplicated. The More button and the optional text-only effect shortcut share a native
-SwiftUI popover anchored to the ellipsis in their retained metadata island.
-The system chooses its placement on the display (a native popover can extend
-beyond the window). The popover, output picker and other player popovers
-use the actual app appearance and semantic foregrounds, with a light neutral
-backing for readability. The compact player uses the same retained native surface and preserves its
+selection, or navigation state is duplicated. The More button and the optional text-only effect shortcut each anchor a native
+SwiftUI popover to the clicked button in their retained metadata island.
+They share the active panel selection and the sound-effect settings content;
+repeated clicks on the same anchor toggle its presentation, and stale
+dismissals cannot close the other anchor. The system chooses its placement on
+the display (a native popover can extend beyond the window). The popover,
+output picker and other player popovers use semantic foregrounds and the
+unaltered system material, without a custom backing, border or forced
+presentation appearance. The sound-effect form lets the popover material
+show through its scrolling area. The compact player uses the same retained native surface and preserves its
 existing artwork/header/controls/content arrangement. A 12-point hysteresis
 around the original 1180-point breakpoint avoids repeated layout mode changes.
 

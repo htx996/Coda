@@ -381,6 +381,8 @@ struct NowPlayingSoundEffectsPopover: View {
                 }
             }
             .formStyle(.grouped)
+            // Let the actual popover material show through the scrolling area.
+            .scrollContentBackground(.hidden)
             .foregroundStyle(.primary)
             .accessibilityIdentifier("nowPlayingSoundEffectsForm")
         }

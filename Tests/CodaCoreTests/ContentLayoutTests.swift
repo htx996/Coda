@@ -133,6 +133,35 @@ struct DesktopPlayerPopoverLayoutTests {
         #expect(recorder.value == scheme)
     }
 
+    @Test func nativePresentationBindingsAreMutuallyExclusive() {
+        var panel: NowPlayingMorePanel? = nil
+        let selection = Binding(get: { panel }, set: { panel = $0 })
+        let badge = selection.presentation(at: .activeEffect)
+        let more = selection.presentation(at: .more)
+
+        panel = NowPlayingMorePanel.toggled(panel, from: .activeEffect)
+        #expect(badge.wrappedValue && !more.wrappedValue)
+        panel = NowPlayingMorePanel.toggled(panel, from: .activeEffect)
+        #expect(!badge.wrappedValue && !more.wrappedValue)
+        panel = NowPlayingMorePanel.toggled(panel, from: .activeEffect)
+        panel = NowPlayingMorePanel.toggled(panel, from: .more)
+        #expect(!badge.wrappedValue && more.wrappedValue)
+        badge.wrappedValue = false
+        #expect(panel == .menu)
+        panel = .soundEffects
+        #expect(more.wrappedValue)
+        more.wrappedValue = false
+        #expect(panel == nil)
+    }
+
+    @Test func activeEffectContentFitsNativePopover() {
+        let host = NSHostingView(rootView:
+            DesktopSoundEffectsPopoverContent(onClose: {})
+                .environment(\.desktopPlayerPopoverColorScheme, .light)
+        )
+        #expect(host.fittingSize == NowPlayingMorePanel.activeSoundEffect.preferredSize)
+    }
+
     @Test func soundEffectsContentFitsNativePopover() {
         let host = NSHostingView(rootView:
             DesktopNowPlayingPopoverContent(panel: .constant(.soundEffects)) { Text("更多操作") }

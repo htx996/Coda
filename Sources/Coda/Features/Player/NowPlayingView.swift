@@ -1578,10 +1578,12 @@ private struct ActiveKaraokeLyricText: View {
 /// An active effect is a text-only shortcut, not another permanent toolbar icon.
 private struct ActiveSoundEffectButton: View {
     let name: String
-    let onOpen: () -> Void
+    @Binding var panel: NowPlayingMorePanel?
 
     var body: some View {
-        Button(action: onOpen) {
+        Button {
+            panel = NowPlayingMorePanel.toggled(panel, from: .activeEffect)
+        } label: {
             Text(name)
                 .font(.system(size: 12, weight: .medium))
                 .lineLimit(1)
@@ -1595,6 +1597,11 @@ private struct ActiveSoundEffectButton: View {
                 .contentShape(Capsule())
         }
         .buttonStyle(.pressable)
+        .popover(isPresented: $panel.presentation(at: .activeEffect), arrowEdge: .bottom) {
+            DesktopSoundEffectsPopoverContent {
+                panel = NowPlayingMorePanel.dismissed(panel, from: .activeEffect)
+            }
+        }
         .layoutPriority(1)
         .help(name)
         .accessibilityLabel("音效")
@@ -1648,7 +1655,7 @@ private struct NowPlayingTrackInfoRow: View {
                     HStack {
                         #if os(macOS)
                         if let name = effects.activeEffectName {
-                            ActiveSoundEffectButton(name: name) { morePanel = .soundEffects }
+                            ActiveSoundEffectButton(name: name, panel: $morePanel)
                         }
                         #endif
                         favoriteButton(for: track)
@@ -1667,7 +1674,7 @@ private struct NowPlayingTrackInfoRow: View {
                         #if os(macOS)
                         if (!movesMoreToDeviceRow || showsMoreBesideFavorite),
                            let name = effects.activeEffectName {
-                            ActiveSoundEffectButton(name: name) { morePanel = .soundEffects }
+                            ActiveSoundEffectButton(name: name, panel: $morePanel)
                         }
                         #endif
                         favoriteButton(for: track)
@@ -1681,6 +1688,11 @@ private struct NowPlayingTrackInfoRow: View {
         #if os(macOS)
         .onChange(of: player.currentTrack?.id) { _, id in
             if id == nil { morePanel = nil }
+        }
+        .onChange(of: effects.activeEffectName) { _, name in
+            if name == nil {
+                morePanel = NowPlayingMorePanel.dismissed(morePanel, from: .activeEffect)
+            }
         }
         .onDisappear { morePanel = nil }
         #endif
@@ -1757,8 +1769,9 @@ struct NowPlayingTrackMoreMenu: View {
 
     #if os(macOS)
     @EnvironmentObject private var settings: SettingsManager
-    /// Both the active-effect text and the ellipsis open this native popover.
-    /// Other player menus keep their own local presentation state.
+    /// The active-effect text and ellipsis have distinct native anchors but
+    /// share selection, so only one of their presentations may be active.
+    /// Other player menus keep their local selection.
     var popoverSelection: Binding<NowPlayingMorePanel?>? = nil
     @State private var localMorePanel: NowPlayingMorePanel?
 
@@ -1767,8 +1780,7 @@ struct NowPlayingTrackMoreMenu: View {
     }
 
     private var isPopoverPresented: Binding<Bool> {
-        Binding(get: { activePanel.wrappedValue != nil },
-                set: { if !$0 { activePanel.wrappedValue = nil } })
+        activePanel.presentation(at: .more)
     }
     #endif
 
@@ -1803,7 +1815,7 @@ struct NowPlayingTrackMoreMenu: View {
     #if os(macOS)
     private var macMoreButton: some View {
         Button {
-            activePanel.wrappedValue = activePanel.wrappedValue == nil ? .menu : nil
+            activePanel.wrappedValue = NowPlayingMorePanel.toggled(activePanel.wrappedValue, from: .more)
         } label: {
             moreButtonLabel
         }
