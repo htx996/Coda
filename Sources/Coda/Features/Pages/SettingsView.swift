@@ -9,6 +9,7 @@ enum SettingsPage: Hashable {
     case shortcuts
     #endif
     case autoMix
+    case soundEffects
     case customSources
     case plugins
     case storage
@@ -49,6 +50,7 @@ struct SettingsView: View {
                 SettingsPageLink(page: .general, title: "通用", systemImage: "gearshape")
                 #endif
                 AutoMixSettingsLink()
+                SoundEffectsSettingsLink()
             }
 
             Section {
@@ -85,6 +87,7 @@ struct SettingsPageView: View {
         case .shortcuts: ShortcutSettingsView()
         #endif
         case .autoMix: AutoMixSettingsPage()
+        case .soundEffects: SoundEffectsSettingsPage()
         case .customSources: CustomSourcesSettingsPage()
         case .plugins: PluginsView()
         case .storage: StorageSettingsPage()
@@ -314,5 +317,77 @@ private struct AboutSettingsPage: View {
         SettingsPageForm { AboutSections(showsDisclaimer: $showsDisclaimer) }
             .sheet(isPresented: $showsDisclaimer) { DisclaimerView() }
             .settingsPageTitle("关于")
+    }
+}
+
+
+private struct SoundEffectsSettingsLink: View {
+    @ObservedObject private var effects = CodaSoundEffects.shared
+    var body: some View {
+        SettingsPageLink(page: .soundEffects, title: "音效与均衡器", systemImage: "slider.horizontal.3") {
+            Text(effects.selected.name)
+                .lineLimit(1)
+        }
+    }
+}
+
+private struct SoundEffectsSettingsPage: View {
+    @ObservedObject private var effects = CodaSoundEffects.shared
+    var body: some View {
+        SettingsPageForm {
+            Section("当前音效") {
+                HStack {
+                    Text(effects.selected.name).fontWeight(.medium)
+                    Spacer()
+                    Button("原声") { effects.select(.original) }
+                        .disabled(effects.selected.id == CodaSoundEffectPreset.original.id)
+                }
+                Text(effects.selected.description).font(.caption).foregroundStyle(.secondary)
+            }
+            Section("均衡器（10 段）") {
+                ForEach(0..<CodaEqualizerConfiguration.bandCount, id: \.self) { index in
+                    HStack(spacing: 12) {
+                        Text(frequencyLabel(index)).font(.caption.monospacedDigit()).frame(width: 48, alignment: .leading)
+                        Slider(value: Binding(get: { Double(effects.displayedGains[index]) },
+                                              set: { effects.setGain(Float($0), at: index) }),
+                               in: -12...12, step: 0.5)
+                            .accessibilityLabel(frequencyLabel(index))
+                        Text(String(format: "%+.1f dB", effects.displayedGains[index]))
+                            .font(.caption.monospacedDigit()).frame(width: 68, alignment: .trailing)
+                    }
+                }
+                Button("重置均衡器") { effects.resetCustom() }
+                Button { effects.select(.custom) } label: { presetLabel(.custom) }
+                    .buttonStyle(.plain)
+            }
+            Section("EQ 预设") {
+                ForEach(CodaSoundEffectPreset.equalizers) { preset in
+                    Button { effects.select(preset) } label: { presetLabel(preset) }.buttonStyle(.plain)
+                }
+            }
+            Section("空间与音色") {
+                ForEach(CodaSoundEffectPreset.convolutions) { preset in
+                    Button { effects.select(preset) } label: { presetLabel(preset) }.buttonStyle(.plain)
+                }
+            }
+        }
+        .settingsPageTitle("音效与均衡器")
+    }
+    private func frequencyLabel(_ index: Int) -> String {
+        let f = Int(CodaEqualizerConfiguration.frequencies[index])
+        return f >= 1000 ? "\(f / 1000) kHz" : "\(f) Hz"
+    }
+    private func presetLabel(_ preset: CodaSoundEffectPreset) -> some View {
+        HStack {
+            VStack(alignment: .leading, spacing: 3) {
+                Text(preset.name).foregroundStyle(.primary)
+                Text(preset.description).font(.caption).foregroundStyle(.secondary)
+            }
+            Spacer()
+            if effects.selected.id == preset.id { Image(systemName: "checkmark").foregroundStyle(Color.accentColor) }
+        }
+        .padding(.vertical, 3)
+        .contentShape(Rectangle())
+        .accessibilityAddTraits(effects.selected.id == preset.id ? .isSelected : [])
     }
 }

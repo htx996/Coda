@@ -17,6 +17,7 @@ final class AudioPlayerRenderProcessor: NSObject {
     private let playerContext: AudioPlayerContext
     private let rendererContext: AudioRendererContext
     private let outputAudioFormat: AudioStreamBasicDescription
+    private let soundEffects: CodaSoundEffectProcessor?
 
     init(playerContext: AudioPlayerContext,
          rendererContext: AudioRendererContext,
@@ -25,6 +26,12 @@ final class AudioPlayerRenderProcessor: NSObject {
         self.playerContext = playerContext
         self.rendererContext = rendererContext
         self.outputAudioFormat = outputAudioFormat
+        let isFloat = outputAudioFormat.mFormatFlags & kAudioFormatFlagIsFloat != 0
+        let isInterleaved = outputAudioFormat.mFormatFlags & kAudioFormatFlagIsNonInterleaved == 0
+        let channels = Int(outputAudioFormat.mChannelsPerFrame)
+        soundEffects = isFloat && isInterleaved && outputAudioFormat.mBitsPerChannel == 32 && (1...2).contains(channels)
+            && (8_000...192_000).contains(outputAudioFormat.mSampleRate)
+            ? CodaSoundEffectProcessor(sampleRate: outputAudioFormat.mSampleRate, channels: channels) : nil
     }
 
     func attachCallback(on player: AVAudioUnit, audioFormat: AVAudioFormat) {
@@ -246,6 +253,11 @@ final class AudioPlayerRenderProcessor: NSObject {
             if rendererContext.waiting.value {
                 rendererContext.packetsSemaphore.signal()
             }
+        }
+
+        if isMuted || totalFramesCopied == 0 || state == .waitingForDataAfterSeek { soundEffects?.resetForDiscontinuity() }
+        if !isMuted, totalFramesCopied > 0, let data = bufferList.mBuffers.mData {
+            soundEffects?.process(data.assumingMemoryBound(to: Float.self), frames: Int(totalFramesCopied), entry: ObjectIdentifier(currentPlayingEntry))
         }
 
         rendererContext.inputAudioBufferList[0].mBuffers.mDataByteSize = bufferList.mBuffers.mDataByteSize
