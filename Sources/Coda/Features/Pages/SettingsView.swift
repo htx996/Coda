@@ -346,7 +346,7 @@ private struct SoundEffectsSettingsPage: View {
 }
 
 /// Reuses the same settings and actions as the Settings page, inside a native
-/// macOS popover. Switching tabs never changes the active preset.
+/// SwiftUI in-window panel. Switching tabs never changes the active preset.
 #if os(macOS)
 struct NowPlayingSoundEffectsPopover: View {
     @ObservedObject private var effects = CodaSoundEffects.shared
@@ -383,7 +383,7 @@ struct NowPlayingSoundEffectsPopover: View {
             .accessibilityIdentifier("nowPlayingSoundEffectsForm")
         }
         .padding(16)
-        .frame(width: 420, height: 520)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
         .accessibilityIdentifier("nowPlayingSoundEffectsPopover")
     }
 }

@@ -11,11 +11,14 @@ an active-effects-only output bound protects against overshoot.
 ## Now Playing (macOS)
 
 Open the immersive player's ellipsis menu and select **Sound Effects (音效)**.
-The native SwiftUI popover has Sound Effects and Equalizer tabs. An active
-preset's name appears to the left of the favorite star as a text-only button
-opening the same popover; choosing Original removes it without leaving an
-empty spacer. The original Settings page and popover use the same persistent
-selection and controls. The names of `eq.bass-full` and `eq.deep-low` are now
+The native SwiftUI in-window panel has Sound Effects and Equalizer tabs. An
+active preset's name appears to the left of the favorite star as a text-only
+button opening the same panel; choosing Original removes it without leaving an
+empty spacer. Both the ellipsis menu and sound effects panel now use the
+player's local viewport bounds and button anchor, not screen-level popover
+placement. They are constrained to the window with scrollable contents when
+space is limited. Click outside or use Escape to dismiss. The original
+Settings page and panel use the same persistent selection and controls. The names of `eq.bass-full` and `eq.deep-low` are now
 超重重低音 and 极重低音, respectively; their stable IDs and curves are unchanged.
 
 ## Integration
@@ -44,3 +47,6 @@ assets and third-party binary effects are not included.
 finite/distinct processing for each of the 24 presets, mono and high sample rates,
 dual-deck shared settings, reset behavior and persistence. Listening and actual
 output-route/AutoMix validation on hardware remain necessary before release.
+`NowPlayingPanelPlacementTests` covers above/below fit, constrained height/width
+and edge clamping for both panels across compact and regular viewports. Actual
+interactive visual verification remains necessary.

@@ -44,6 +44,7 @@ struct NowPlayingView: View {
     @EnvironmentObject private var settings: SettingsManager
     #if os(macOS)
     @EnvironmentObject private var artworkStore: NowPlayingArtworkStore
+    @State private var morePanel: NowPlayingMorePanel?
     #endif
     #if os(iOS)
     @Environment(\.dismissNowPlayingAction) private var dismissNowPlayingAction
@@ -110,10 +111,45 @@ struct NowPlayingView: View {
             .frame(width: geo.size.width)
             .environment(\.playlistPanelSelected, playlistTrack != nil)
             #if os(macOS)
+            .frame(height: geo.size.height)
             .overlay(alignment: .top) {
                 DesktopPlayerHandle(close: close)
                     .padding(.top, NowPlayingSplitGeometry.verticalInset(height: geo.size.height))
             }
+            // The panel is drawn in this player's coordinate space, never as a
+            // separate NSPopover window that may extend beyond the app.
+            .overlayPreferenceValue(NowPlayingMoreAnchorKey.self) { anchor in
+                if let panel = morePanel, let track = player.currentTrack {
+                    GeometryReader { overlay in
+                        let frame = NowPlayingPanelPlacement.frame(
+                            in: overlay.size, anchor: anchor.map { overlay[$0] },
+                            preferred: panel.preferredSize)
+                        ZStack(alignment: .topLeading) {
+                            Color.clear
+                                .contentShape(Rectangle())
+                                .onTapGesture { morePanel = nil }
+                                .accessibilityHidden(true)
+                            if frame.width > 0, frame.height > 0 {
+                                inWindowMorePanel(panel, track: track)
+                                    .frame(width: frame.width, height: frame.height)
+                                    .background(.thickMaterial, in: RoundedRectangle(cornerRadius: 16))
+                                    .background(.black.opacity(0.18), in: RoundedRectangle(cornerRadius: 16))
+                                    .clipShape(RoundedRectangle(cornerRadius: 16))
+                                    .overlay {
+                                        RoundedRectangle(cornerRadius: 16)
+                                            .strokeBorder(.white.opacity(0.12))
+                                            .allowsHitTesting(false)
+                                    }
+                                    .shadow(color: .black.opacity(0.28), radius: 10, y: 4)
+                                    .position(x: frame.midX, y: frame.midY)
+                            }
+                        }
+                        .frame(width: overlay.size.width, height: overlay.size.height)
+                        .clipped()
+                    }
+                }
+            }
+            .environment(\.nowPlayingMorePanelSelection, $morePanel)
             #endif
 
         }
@@ -146,16 +182,38 @@ struct NowPlayingView: View {
         }
         #endif
         .onChange(of: player.currentTrack?.id) { _ in
+            #if os(macOS)
+            if player.currentTrack == nil { morePanel = nil }
+            #endif
             if playlistTrack != nil { playlistTrack = player.currentTrack }
             iPadComments = iPadPanel == .comments
                 ? player.currentTrack.map { SongCommentsStore(track: $0) } : nil
         }
         #if os(macOS)
         .onExitCommand {
-            close()
+            if morePanel != nil {
+                morePanel = nil
+            } else {
+                close()
+            }
         }
         #endif
     }
+
+    #if os(macOS)
+    @ViewBuilder
+    private func inWindowMorePanel(_ panel: NowPlayingMorePanel, track: Track) -> some View {
+        switch panel {
+        case .menu:
+            NowPlayingTrackMoreMenu(track: track, onOpenDestination: { destination in
+                morePanel = nil
+                openTrackDestination(destination)
+            }, popoverSelection: $morePanel, rendersInlineContent: true)
+        case .soundEffects:
+            NowPlayingSoundEffectsPopover { morePanel = nil }
+        }
+    }
+    #endif
 
     private var hasLyricsColumn: Bool {
         if let lyrics = player.lyrics, !lyrics.isEmpty { return true }
@@ -172,6 +230,7 @@ struct NowPlayingView: View {
             }
         }
         #else
+        morePanel = nil
         player.showNowPlaying = false
         #endif
     }
@@ -1477,7 +1536,23 @@ private struct ActiveKaraokeLyricText: View {
 // MARK: - Track info row
 
 #if os(macOS)
-enum NowPlayingMorePanel: Equatable { case menu, soundEffects }
+private struct NowPlayingMoreAnchorKey: PreferenceKey {
+    static var defaultValue: Anchor<CGRect>? { nil }
+    static func reduce(value: inout Anchor<CGRect>?, nextValue: () -> Anchor<CGRect>?) {
+        value = nextValue() ?? value
+    }
+}
+
+private struct NowPlayingMorePanelSelectionKey: EnvironmentKey {
+    static var defaultValue: Binding<NowPlayingMorePanel?>? { nil }
+}
+
+private extension EnvironmentValues {
+    var nowPlayingMorePanelSelection: Binding<NowPlayingMorePanel?>? {
+        get { self[NowPlayingMorePanelSelectionKey.self] }
+        set { self[NowPlayingMorePanelSelectionKey.self] = newValue }
+    }
+}
 
 /// An active effect is a text-only shortcut, not another permanent toolbar icon.
 private struct ActiveSoundEffectButton: View {
@@ -1514,7 +1589,7 @@ private struct NowPlayingTrackInfoRow: View {
     @Environment(\.playlistPanelSelected) private var playlistPanelSelected
     @State private var showAddToPlaylist = false
     #if os(macOS)
-    @State private var morePanel: NowPlayingMorePanel?
+    @Environment(\.nowPlayingMorePanelSelection) private var morePanelSelection
     @ObservedObject private var effects = CodaSoundEffects.shared
     #endif
     let onOpenDestination: (Destination) -> Void
@@ -1548,8 +1623,8 @@ private struct NowPlayingTrackInfoRow: View {
                 if let track = player.currentTrack {
                     HStack {
                         #if os(macOS)
-                        if let name = effects.activeEffectName {
-                            ActiveSoundEffectButton(name: name) { morePanel = .soundEffects }
+                        if let name = effects.activeEffectName, let morePanelSelection {
+                            ActiveSoundEffectButton(name: name) { morePanelSelection.wrappedValue = .soundEffects }
                         }
                         #endif
                         favoriteButton(for: track)
@@ -1567,8 +1642,8 @@ private struct NowPlayingTrackInfoRow: View {
                     if let track = player.currentTrack {
                         #if os(macOS)
                         if (!movesMoreToDeviceRow || showsMoreBesideFavorite),
-                           let name = effects.activeEffectName {
-                            ActiveSoundEffectButton(name: name) { morePanel = .soundEffects }
+                           let name = effects.activeEffectName, let morePanelSelection {
+                            ActiveSoundEffectButton(name: name) { morePanelSelection.wrappedValue = .soundEffects }
                         }
                         #endif
                         favoriteButton(for: track)
@@ -1615,7 +1690,7 @@ private struct NowPlayingTrackInfoRow: View {
     private func trackMoreMenu(for track: Track) -> some View {
         #if os(macOS)
         NowPlayingTrackMoreMenu(track: track, onOpenDestination: onOpenDestination,
-                                popoverSelection: $morePanel)
+                                popoverSelection: morePanelSelection)
         #else
         NowPlayingTrackMoreMenu(track: track, onOpenDestination: onOpenDestination)
         #endif
@@ -1650,9 +1725,9 @@ struct NowPlayingTrackMoreMenu: View {
 
     #if os(macOS)
     @EnvironmentObject private var settings: SettingsManager
-    /// The metadata row supplies a shared selection so the text shortcut and
-    /// ellipsis use the same native presentation. Other menus remain unchanged.
+    /// Immersive player owns the panel; other menus keep their native popover.
     var popoverSelection: Binding<NowPlayingMorePanel?>? = nil
+    var rendersInlineContent = false
     @State private var localMorePanel: NowPlayingMorePanel?
 
     private var activePanel: Binding<NowPlayingMorePanel?> {
@@ -1672,54 +1747,20 @@ struct NowPlayingTrackMoreMenu: View {
     @ViewBuilder
     private var menu: some View {
         #if os(macOS)
-        Button {
-            activePanel.wrappedValue = activePanel.wrappedValue == nil ? .menu : nil
-        } label: {
-            moreButtonLabel
-        }
-        .buttonStyle(.pressable)
-        .popover(isPresented: isPopoverPresented, arrowEdge: .bottom) {
-            if activePanel.wrappedValue == .soundEffects {
-                NowPlayingSoundEffectsPopover {
-                    activePanel.wrappedValue = nil
-                }
-            } else {
-                VStack(alignment: .leading, spacing: 8) {
-                    if popoverSelection != nil {
-                        Button {
-                            activePanel.wrappedValue = .soundEffects
-                        } label: { Label("音效", systemImage: "slider.vertical.3") }
-                        .accessibilityIdentifier("nowPlayingSoundEffectsMenu")
-                        Divider()
-                    }
-                    if showsPlaybackPanels {
-                        Button {
-                            player.activePanel = player.activePanel == .lyrics ? nil : .lyrics
-                            activePanel.wrappedValue = nil
-                        } label: { Label("歌词", systemImage: "quote.bubble") }
-                        Button {
-                            settings.showDesktopLyrics.toggle()
-                            activePanel.wrappedValue = nil
-                        } label: { Label("桌面歌词", systemImage: "inset.filled.bottomthird.square") }
-                        Button {
-                            player.activePanel = player.activePanel == .queue ? nil : .queue
-                            activePanel.wrappedValue = nil
-                        } label: { Label("播放列表", systemImage: "list.bullet") }
-                        .disabled(player.isFMMode)
-                        Divider()
-                    }
-                    menuContents
-                }
-                .padding(12)
-                .frame(width: 286)
-                .buttonStyle(LyricsMoreMenuRowStyle())
-                .menuStyle(.button)
-                .menuIndicator(.hidden)
-                .labelStyle(.titleAndIcon)
+        if rendersInlineContent {
+            ScrollView {
+                macMenuRows
             }
+            .accessibilityIdentifier("nowPlayingInWindowMoreMenu")
+        } else if popoverSelection != nil {
+            macMoreButton
+                .anchorPreference(key: NowPlayingMoreAnchorKey.self, value: .bounds) { $0 }
+        } else {
+            macMoreButton
+                .popover(isPresented: isPopoverPresented, arrowEdge: .bottom) {
+                    macMenuRows.frame(width: 286)
+                }
         }
-        .accessibilityLabel("更多操作")
-        .accessibilityIdentifier(accessibilityID)
         #else
         Menu {
             menuContents
@@ -1736,6 +1777,53 @@ struct NowPlayingTrackMoreMenu: View {
         .accessibilityIdentifier(accessibilityID)
         #endif
     }
+
+    #if os(macOS)
+    private var macMoreButton: some View {
+        Button {
+            activePanel.wrappedValue = activePanel.wrappedValue == nil ? .menu : nil
+        } label: {
+            moreButtonLabel
+        }
+        .buttonStyle(.pressable)
+        .accessibilityLabel("更多操作")
+        .accessibilityIdentifier(accessibilityID)
+    }
+
+    private var macMenuRows: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            if popoverSelection != nil {
+                Button {
+                    activePanel.wrappedValue = .soundEffects
+                } label: { Label("音效", systemImage: "slider.vertical.3") }
+                .accessibilityIdentifier("nowPlayingSoundEffectsMenu")
+                Divider()
+            }
+            if showsPlaybackPanels {
+                Button {
+                    player.activePanel = player.activePanel == .lyrics ? nil : .lyrics
+                    activePanel.wrappedValue = nil
+                } label: { Label("歌词", systemImage: "quote.bubble") }
+                Button {
+                    settings.showDesktopLyrics.toggle()
+                    activePanel.wrappedValue = nil
+                } label: { Label("桌面歌词", systemImage: "inset.filled.bottomthird.square") }
+                Button {
+                    player.activePanel = player.activePanel == .queue ? nil : .queue
+                    activePanel.wrappedValue = nil
+                } label: { Label("播放列表", systemImage: "list.bullet") }
+                .disabled(player.isFMMode)
+                Divider()
+            }
+            menuContents
+        }
+        .padding(12)
+        .buttonStyle(LyricsMoreMenuRowStyle())
+        .menuStyle(.button)
+        .menuIndicator(.hidden)
+        .labelStyle(.titleAndIcon)
+    }
+    #endif
 
     private var moreButtonLabel: some View {
         let side = compactButtonSize ?? (usesPortraitStyle ? 40 : 44)
