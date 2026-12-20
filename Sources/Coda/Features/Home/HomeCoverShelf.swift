@@ -28,11 +28,31 @@ struct HomeCoverShelf<Item: Identifiable, Card: View>: View {
 
 
 #if os(macOS)
+/// The actual home viewport is measured once, outside the vertical scroller.
+/// The independently hosted sections receive an explicit width rather than
+/// relying on inherited navigation/hosting environment snapshots.
+struct DesktopHomeViewport<Content: View>: View {
+    @Environment(\.desktopWindowLiveResizing) private var resizing
+    @ViewBuilder var content: (CGFloat) -> Content
+
+    var body: some View {
+        GeometryReader { viewport in
+            content(DesktopHomeShelfLayout.stabilizedViewport(viewport.size.width, resizing: resizing))
+                .frame(width: viewport.size.width, height: viewport.size.height, alignment: .topLeading)
+        }
+    }
+}
+
 /// Horizontal home shelves should scroll when there are more items than can
 /// fit, and fill the available viewport when a finite group can fit. These
-/// plans consume the main window's resize-stabilized content-width value;
-/// they must not create another geometry observer for each shelf or card.
+/// plans consume the actual home viewport; they must not create another
+/// geometry observer for each shelf or card.
 enum DesktopHomeShelfLayout {
+    static func stabilizedViewport(_ width: CGFloat, resizing: Bool) -> CGFloat {
+        guard width.isFinite, width > 0, resizing else { return width }
+        return max(1, (width / 24).rounded(.down) * 24)
+    }
+
     static func columns(itemCount: Int, rows: Int) -> Int {
         guard itemCount > 0 else { return 0 }
         return (itemCount - 1) / max(1, rows) + 1

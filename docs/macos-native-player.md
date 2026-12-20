@@ -16,9 +16,12 @@ Metadata (including the active sound effect and More button), quality /
 scrubbing controls, transport, volume, device routing, playlist/queue/comments
 and the footers keep their existing SwiftUI implementation inside small,
 independently sized hosting views. No audio engine, EQ, account, panel
-selection, or navigation state is duplicated. The More panel remains a
-bounded, in-window overlay; its anchor for the native split is derived from
-the original metadata frame. The compact player uses the same retained native surface and preserves its
+selection, or navigation state is duplicated. The More button and the optional text-only effect shortcut share a native
+SwiftUI popover anchored to the ellipsis in their retained metadata island.
+The system chooses its placement on the display (a native popover can extend
+beyond the window). The popover, output picker and other player popovers
+use the actual app appearance and semantic foregrounds, with a light neutral
+backing for readability. The compact player uses the same retained native surface and preserves its
 existing artwork/header/controls/content arrangement. A 12-point hysteresis
 around the original 1180-point breakpoint avoids repeated layout mode changes.
 
@@ -62,8 +65,13 @@ main-thread callback cadence, not compositor presentation FPS.
 
 ## Responsive home shelves
 
-The aggregate home page uses the same content width from the retained macOS
-viewport cache (24pt steps while dragging, exact width after release). Finite
+The aggregate home page measures its actual viewport once, outside the
+vertical scroller (24pt steps while dragging, exact width after release).
+The width travels as an explicit value through the retained section hosts
+and participates in their equality checks. A stale inherited navigation
+width therefore cannot leave a finite shelf at its original width. Native
+layout regression tests resize an offscreen NSWindow and check both the
+horizontal scroll viewport and its actual document width. Finite
 featured card, cover, artist, and recommendation-song shelves grow to use the
 available width, up to a reasonable per-card size limit; shelves that have
 more items than fit keep their original horizontal scrolling behavior.

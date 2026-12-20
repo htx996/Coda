@@ -894,6 +894,9 @@ struct VolumeControl: View {
             VolumeSlider()
                 .padding(.vertical, 12)
                 .padding(.horizontal, 10)
+                #if os(macOS)
+                .desktopReadablePlayerPopover()
+                #endif
         }
         .help("音量")
     }

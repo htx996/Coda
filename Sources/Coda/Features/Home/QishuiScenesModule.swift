@@ -8,6 +8,7 @@ import CoreGraphics
 struct QishuiScenesModule: View {
     let scenes: [QishuiListeningScene]
     let isLoading: Bool
+    let viewportWidth: CGFloat
     #if os(macOS)
     @State private var modeIcons: [String: CGImage] = ListeningModeIcons.cachedThumbnails ?? [:]
     #endif
@@ -15,7 +16,7 @@ struct QishuiScenesModule: View {
     var body: some View {
         let shown = scenes.isEmpty ? QishuiListeningScene.preferences : scenes
         #if os(macOS)
-        QishuiSceneShelf(scenes: shown, isLoading: isLoading, modeIcons: modeIcons)
+        QishuiSceneShelf(scenes: shown, isLoading: isLoading, viewportWidth: viewportWidth, modeIcons: modeIcons)
             .task {
                 guard modeIcons.isEmpty else { return }
                 let icons = await ListeningModeIcons.loadThumbnails()
@@ -37,8 +38,8 @@ private struct QishuiSceneShelf: View {
     let scenes: [QishuiListeningScene]
     let isLoading: Bool
     #if os(macOS)
+    let viewportWidth: CGFloat
     let modeIcons: [String: CGImage]
-    @Environment(\.musicLibraryContentWidth) private var viewportWidth
     #endif
     @State private var playback = Playback()
     @ScaledMetric(relativeTo: .subheadline) private var scale: CGFloat = 1

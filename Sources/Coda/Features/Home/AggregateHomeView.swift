@@ -20,34 +20,14 @@ struct AggregateHomeView: View {
     var body: some View {
         let slots = model.featureSlots
         let featured = Set(slots.compactMap { $0.feature?.playlistID })
-        ScenePreservingScrollView {
-            // The title stays outside the lazy stack: once unloaded it could no
-            // longer report that it has scrolled away.
-            VStack(alignment: .leading, spacing: HomeLayout.sectionSpacing) {
-                AppTabRootTitleHeader(pageGapBelow: HomeLayout.sectionSpacing + 8)
-                PageSectionStack(spacing: HomeLayout.sectionSpacing) {
-                    if mode.browsingProviders.isEmpty {
-                        emptyPage
-                    } else {
-                        AggregateFeaturedRow(slots: slots, resetKey: providerKey)
-                            .equatable()
-                            .pageSection(kind: "home-featured", estimatedHeight: 380)
-                            .pageHeaderTopPadding(8)
-                        // One flat list, one view per section: platforms that expand into a
-                        // changing number of rows make the lazy stack lose track of its rows.
-                        ForEach(AggregateSection.all(in: model.homes, featured: featured)) { section in
-                            AggregateSectionView(section: section)
-                                .equatable()
-                                .pageSection(kind: section.kind, estimatedHeight: 260)
-                        }
-                    }
-                    PlayerClearanceSpacer()
-                }
+        Group {
+            #if os(macOS)
+            DesktopHomeViewport { viewportWidth in
+                page(slots: slots, featured: featured, viewportWidth: viewportWidth)
             }
-            .pageHeaderTopPadding(phoneLayout.contentInset - 8)
-            .appTabRootTitleLift(pageTopPadding: phoneLayout.contentInset - 8)
-            .padding(.bottom, phoneLayout.contentInset - 8)
-            .frame(maxWidth: .infinity, alignment: .leading)
+            #else
+            page(slots: slots, featured: featured, viewportWidth: .infinity)
+            #endif
         }
         .environment(\.denseTrackRows, true)
         .background(Theme.LikedMusic.background(colorScheme))
@@ -63,6 +43,38 @@ struct AggregateHomeView: View {
         }
     }
 
+    private func page(slots: [AggregateFeatureSlot], featured: Set<Int>, viewportWidth: CGFloat) -> some View {
+        ScenePreservingScrollView {
+            // The title stays outside the lazy stack: once unloaded it could no
+            // longer report that it has scrolled away.
+            VStack(alignment: .leading, spacing: HomeLayout.sectionSpacing) {
+                AppTabRootTitleHeader(pageGapBelow: HomeLayout.sectionSpacing + 8)
+                PageSectionStack(spacing: HomeLayout.sectionSpacing) {
+                    if mode.browsingProviders.isEmpty {
+                        emptyPage
+                    } else {
+                        AggregateFeaturedRow(slots: slots, resetKey: providerKey, viewportWidth: viewportWidth)
+                            .equatable()
+                            .pageSection(kind: "home-featured", estimatedHeight: 380)
+                            .pageHeaderTopPadding(8)
+                        // One flat list, one view per section: platforms that expand into a
+                        // changing number of rows make the lazy stack lose track of its rows.
+                        ForEach(AggregateSection.all(in: model.homes, featured: featured)) { section in
+                            AggregateSectionView(section: section, viewportWidth: viewportWidth)
+                                .equatable()
+                                .pageSection(kind: section.kind, estimatedHeight: 260)
+                        }
+                    }
+                    PlayerClearanceSpacer()
+                }
+            }
+            .pageHeaderTopPadding(phoneLayout.contentInset - 8)
+            .appTabRootTitleLift(pageTopPadding: phoneLayout.contentInset - 8)
+            .padding(.bottom, phoneLayout.contentInset - 8)
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+    }
+
     private var emptyPage: some View {
         Text("无内容")
             .foregroundStyle(.secondary)
@@ -71,17 +83,15 @@ struct AggregateHomeView: View {
 }
 
 /// 「专属精选推荐」: one row of tall cards across all platforms.
-private struct AggregateFeaturedRow: View, Equatable {
+struct AggregateFeaturedRow: View, Equatable {
     static func == (lhs: Self, rhs: Self) -> Bool {
-        lhs.slots == rhs.slots && lhs.resetKey == rhs.resetKey
+        lhs.slots == rhs.slots && lhs.resetKey == rhs.resetKey && lhs.viewportWidth == rhs.viewportWidth
     }
 
     private let slots: [AggregateFeatureSlot]
     private let resetKey: String
     private var phoneLayout = PhonePageLayout()
-    #if os(macOS)
-    @Environment(\.musicLibraryContentWidth) private var viewportWidth
-    #endif
+    private let viewportWidth: CGFloat
 
     private var cardScale: CGFloat {
         #if os(macOS)
@@ -95,9 +105,10 @@ private struct AggregateFeaturedRow: View, Equatable {
     }
 
     /// Before the first platform's page exists, the row is all placeholders.
-    init(slots: [AggregateFeatureSlot], resetKey: String) {
+    init(slots: [AggregateFeatureSlot], resetKey: String, viewportWidth: CGFloat) {
         self.slots = slots.isEmpty ? (0..<5).map { .placeholder(id: "initial\($0)") } : slots
         self.resetKey = resetKey
+        self.viewportWidth = viewportWidth
     }
 
     var body: some View {
@@ -320,12 +331,14 @@ private struct AggregateSection: Identifiable, Equatable {
 }
 
 private struct AggregateSectionView: View, Equatable {
-    static func == (lhs: Self, rhs: Self) -> Bool { lhs.section == rhs.section }
+    static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.section == rhs.section && lhs.viewportWidth == rhs.viewportWidth
+    }
 
     let section: AggregateSection
+    let viewportWidth: CGFloat
     @Environment(\.openDestination) private var openDestination
     #if os(macOS)
-    @Environment(\.musicLibraryContentWidth) private var viewportWidth
     private var phoneLayout = PhonePageLayout()
     #endif
 
@@ -362,7 +375,7 @@ private struct AggregateSectionView: View, Equatable {
     private func sceneShelf(_ scenes: [QishuiListeningScene], isLoading: Bool) -> some View {
         VStack(alignment: .leading, spacing: HomeLayout.headerSpacing) {
             AggregateSectionHeader(provider: provider, title: String(localized: "听歌模式"))
-            QishuiScenesModule(scenes: scenes, isLoading: isLoading)
+            QishuiScenesModule(scenes: scenes, isLoading: isLoading, viewportWidth: viewportWidth)
         }
     }
 
@@ -428,7 +441,7 @@ private struct AggregateSectionView: View, Equatable {
             AggregateSectionHeader(provider: provider, title: title) { openDestination(.aggregate(page)) }
             MusicTrackPanel(tracks: tracks, scrollsHorizontally: true,
                             horizontalRowLimit: 3, horizontalInset: Theme.Layout.trackListInset,
-                            showsHorizontalPanel: false, showsRowSeparators: false, fillsDesktopViewport: true)
+                            showsHorizontalPanel: false, showsRowSeparators: false, desktopViewportWidth: viewportWidth)
         }
         .frame(maxWidth: .infinity, alignment: .topLeading)
     }

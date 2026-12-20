@@ -250,7 +250,7 @@ private struct OutputDevicePanel: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             Text("输出设备")
-                .font(.system(size: 13, weight: .semibold))
+                .font(.system(size: 14, weight: .semibold))
                 .padding(.horizontal, 14)
                 .padding(.top, 12)
                 .padding(.bottom, 6)
@@ -267,7 +267,7 @@ private struct OutputDevicePanel: View {
                 }
                 if section.group == .airPlay, section.devices.isEmpty {
                     Text("AirPlay 音箱需先在控制中心或“声音”设置中选择一次，才会出现在这里")
-                        .font(.system(size: 11))
+                        .font(.system(size: 12))
                         .foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
                         .padding(.horizontal, 14)
@@ -282,7 +282,8 @@ private struct OutputDevicePanel: View {
             settingsRow
         }
         .padding(.bottom, 6)
-        .frame(width: 290)
+        .frame(width: 310)
+        .foregroundStyle(.primary)
         .focusable()
         .focusEffectDisabled()
         .focused($focused)
@@ -302,7 +303,7 @@ private struct OutputDevicePanel: View {
 
     private func sectionHeader(_ group: AudioOutputGroup) -> some View {
         Text(group.title)
-            .font(.system(size: 11, weight: .semibold))
+            .font(.system(size: 12, weight: .semibold))
             .foregroundStyle(.secondary)
             .padding(.horizontal, 14)
             .padding(.top, 8)
@@ -330,11 +331,11 @@ private struct OutputDevicePanel: View {
 
                 VStack(alignment: .leading, spacing: 1) {
                     title
-                        .font(.system(size: 13))
+                        .font(.system(size: 14))
                         .lineLimit(1)
                     if let subtitle {
                         subtitle
-                            .font(.system(size: 11))
+                            .font(.system(size: 12))
                             .foregroundStyle(.secondary)
                             .lineLimit(1)
                     }
@@ -344,7 +345,7 @@ private struct OutputDevicePanel: View {
 
                 if isSelected {
                     Image(systemName: "checkmark")
-                        .font(.system(size: 11, weight: .semibold))
+                        .font(.system(size: 12, weight: .semibold))
                         .foregroundStyle(Theme.accent)
                 }
             }
@@ -358,7 +359,7 @@ private struct OutputDevicePanel: View {
                  action: { pick(.soundSettings) }) {
             HStack {
                 Text("声音设置…")
-                    .font(.system(size: 13))
+                    .font(.system(size: 14))
                 Spacer()
             }
         }
@@ -437,7 +438,7 @@ private struct PanelRow<Content: View>: View {
         Button(action: action) {
             content()
                 .padding(.horizontal, 8)
-                .padding(.vertical, 5)
+                .padding(.vertical, 7)
                 .background(
                     RoundedRectangle(cornerRadius: Theme.Radius.small, style: .continuous)
                         .fill(Color.primary.opacity(isHovered || isHighlighted ? 0.08 : 0))
@@ -542,6 +543,7 @@ struct CurrentPlaybackDeviceButton: View {
         .buttonStyle(.plain)
         .popover(isPresented: $isPresented, arrowEdge: .top) {
             OutputDevicePanel(controller: controller) { isPresented = false }
+                .desktopReadablePlayerPopover()
         }
         .accessibilityLabel("输出设备")
         .accessibilityValue(controller.currentDisplayName)

@@ -174,7 +174,7 @@ struct MusicTrackPanel: View {
     var showsLikeButton = false
     var showsRowSeparators: Bool? = nil
     /// Finite recommendation shelves can occupy the full desktop viewport.
-    var fillsDesktopViewport = false
+    var desktopViewportWidth: CGFloat? = nil
     var removableFromPlaylistID: Int?
     var onRemoved: ((Track) -> Void)?
     var onDeleteFromCloud: ((Track) -> Void)?
@@ -227,9 +227,14 @@ struct MusicTrackPanel: View {
         #endif
         let panelInset: CGFloat = showsHorizontalPanel ? Theme.Spacing.component : 0
         let totalHeight = CGFloat(rows) * rowHeight + CGFloat(max(0, rows - 1)) + 2 * panelInset
+        #if os(macOS)
+        let width = desktopViewportWidth ?? contentWidth
+        #else
+        let width = contentWidth
+        #endif
         return Group {
-            if contentWidth.isFinite && contentWidth > 0 {
-                horizontalShelfContent(width: contentWidth, rows: rows, rowHeight: rowHeight, panelInset: panelInset)
+            if width.isFinite && width > 0 {
+                horizontalShelfContent(width: width, rows: rows, rowHeight: rowHeight, panelInset: panelInset)
             } else {
                 GeometryReader { geometry in
                     horizontalShelfContent(width: geometry.size.width, rows: rows, rowHeight: rowHeight, panelInset: panelInset)
@@ -244,7 +249,7 @@ struct MusicTrackPanel: View {
         let peek: CGFloat = isCompact && tracks.count > rows ? 20 : 0
         let preferred = Theme.Layout.songShelfColumnWidth(available: available, peek: peek)
         #if os(macOS)
-        let columnWidth = fillsDesktopViewport && !horizontalLoading.hasMore && !isCompact
+        let columnWidth = desktopViewportWidth != nil && !horizontalLoading.hasMore && !isCompact
             ? DesktopHomeShelfLayout.fittedWidth(
                 viewport: width, inset: horizontalInset,
                 columns: DesktopHomeShelfLayout.columns(itemCount: tracks.count, rows: rows),

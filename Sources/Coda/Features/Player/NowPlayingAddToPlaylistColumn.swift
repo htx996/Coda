@@ -220,6 +220,7 @@ struct AddToPlaylistContent: View {
                 .padding(8)
                 .frame(minWidth: 160)
                 .buttonStyle(LyricsMoreMenuRowStyle())
+                .desktopReadablePlayerPopover()
             }
             .disabled(isSaving || creationPlatforms.isEmpty)
             .accessibilityLabel("新建歌单并收藏")

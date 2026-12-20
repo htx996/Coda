@@ -107,6 +107,9 @@ struct DesktopSplitPlayerSurface: NSViewRepresentable {
         let metadataHeight: CGFloat
         var compact = false
         var compactContent = false
+        /// Updating appearance refreshes the small hosting islands, unlike
+        /// ordinary window resizing which changes only their native frames.
+        var popoverColorScheme: ColorScheme? = nil
     }
 
     let revision: Revision
