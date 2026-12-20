@@ -173,6 +173,8 @@ struct MusicTrackPanel: View {
     var playbackQueue: [Track]?
     var showsLikeButton = false
     var showsRowSeparators: Bool? = nil
+    /// Finite recommendation shelves can occupy the full desktop viewport.
+    var fillsDesktopViewport = false
     var removableFromPlaylistID: Int?
     var onRemoved: ((Track) -> Void)?
     var onDeleteFromCloud: ((Track) -> Void)?
@@ -240,7 +242,17 @@ struct MusicTrackPanel: View {
     private func horizontalShelfContent(width: CGFloat, rows: Int, rowHeight: CGFloat, panelInset: CGFloat) -> some View {
         let available = max(1, width - 2 * horizontalInset)
         let peek: CGFloat = isCompact && tracks.count > rows ? 20 : 0
-        let columnWidth = Theme.Layout.songShelfColumnWidth(available: available, peek: peek)
+        let preferred = Theme.Layout.songShelfColumnWidth(available: available, peek: peek)
+        #if os(macOS)
+        let columnWidth = fillsDesktopViewport && !horizontalLoading.hasMore && !isCompact
+            ? DesktopHomeShelfLayout.fittedWidth(
+                viewport: width, inset: horizontalInset,
+                columns: DesktopHomeShelfLayout.columns(itemCount: tracks.count, rows: rows),
+                spacing: Theme.Spacing.group, preferred: preferred, maxScale: 1.7)
+            : preferred
+        #else
+        let columnWidth = preferred
+        #endif
         return HorizontalPagingScrollView(itemCount: tracks.count, resetKey: tracks.first?.id,
                                           pageSize: max(1, rows) * 4,
                                           horizontalInset: horizontalInset,

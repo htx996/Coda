@@ -38,6 +38,7 @@ private struct QishuiSceneShelf: View {
     let isLoading: Bool
     #if os(macOS)
     let modeIcons: [String: CGImage]
+    @Environment(\.musicLibraryContentWidth) private var viewportWidth
     #endif
     @State private var playback = Playback()
     @ScaledMetric(relativeTo: .subheadline) private var scale: CGFloat = 1
@@ -49,16 +50,36 @@ private struct QishuiSceneShelf: View {
         var isPlaying = false
     }
 
-    private var height: CGFloat {
-        let rows = CGFloat(isLoading ? Self.rows : min(scenes.count, Self.rows))
-        return rows * ListeningModeCard.side * scale + (rows - 1) * Self.spacing
+    private struct ShelfPlan {
+        let rows: Int
+        let columns: Int
+        let side: CGFloat
+        var height: CGFloat {
+            CGFloat(rows) * side + CGFloat(max(0, rows - 1)) * QishuiSceneShelf.spacing
+        }
+    }
+
+    private var baseSide: CGFloat { ListeningModeCard.side * scale }
+
+    private var layout: ShelfPlan {
+        #if os(macOS)
+        let count = isLoading ? max(40, scenes.count) : scenes.count
+        let plan = DesktopHomeShelfLayout.listeningModes(
+            viewport: viewportWidth, inset: Theme.Layout.contentInset, itemCount: count,
+            spacing: Self.spacing, preferredSide: baseSide)
+        return .init(rows: plan.rows, columns: plan.columns, side: plan.side)
+        #else
+        let rows = isLoading ? Self.rows : max(1, min(scenes.count, Self.rows))
+        return .init(rows: rows, columns: isLoading ? 10 : (scenes.count + rows - 1) / rows, side: baseSide)
+        #endif
     }
 
     var body: some View {
+        let plan = layout
         Group {
             // A container of its own: placeholders sharing the lazy stack of the
             // cards were kept in the places of columns that had arrived.
-            if isLoading { loadingShelf } else { shelf }
+            if isLoading { loadingShelf(plan) } else { shelf(plan) }
         }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("qishuiListeningModes")
@@ -67,55 +88,60 @@ private struct QishuiSceneShelf: View {
             .removeDuplicates()) { playback = $0 }
     }
 
-    private var shelf: some View {
-        let columns = (scenes.count + Self.rows - 1) / Self.rows
-        return HorizontalPagingScrollView(itemCount: columns, resetKey: scenes.first?.id, pageSize: 10,
-                                          horizontalInset: Theme.Layout.contentInset,
-                                          spacing: Self.spacing, paginatesLocally: false) { visibleCount in
+    private func shelf(_ plan: ShelfPlan) -> some View {
+        HorizontalPagingScrollView(itemCount: plan.columns, resetKey: scenes.first?.id, pageSize: 10,
+                                   horizontalInset: Theme.Layout.contentInset,
+                                   spacing: Self.spacing, paginatesLocally: false) { visibleCount in
             LazyHStack(alignment: .top, spacing: Self.spacing) {
                 ForEach(0..<visibleCount, id: \.self) { column in
                     VStack(spacing: Self.spacing) {
-                        ForEach(scenes.dropFirst(column * Self.rows).prefix(Self.rows)) { scene in card(scene) }
+                        ForEach(scenes.dropFirst(column * plan.rows).prefix(plan.rows)) { scene in card(scene, side: plan.side) }
                     }
                 }
             }
-            .frame(height: height, alignment: .top)
+            .frame(height: plan.height, alignment: .top)
         } placeholder: {
             EmptyView()
         }
         .compatScrollClipDisabled()
     }
 
-    private var loadingShelf: some View {
+    private func loadingShelf(_ plan: ShelfPlan) -> some View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(alignment: .top, spacing: Self.spacing) {
                 VStack(spacing: Self.spacing) {
-                    ForEach(scenes.prefix(Self.rows)) { scene in card(scene) }
-                    ForEach(0..<max(0, Self.rows - scenes.count), id: \.self) { _ in skeleton }
+                    ForEach(scenes.prefix(plan.rows)) { scene in card(scene, side: plan.side) }
+                    ForEach(0..<max(0, plan.rows - scenes.count), id: \.self) { _ in skeleton(side: plan.side) }
                 }
-                ForEach(0..<9, id: \.self) { _ in
+                ForEach(0..<max(0, plan.columns - 1), id: \.self) { _ in
                     VStack(spacing: Self.spacing) {
-                        ForEach(0..<Self.rows, id: \.self) { _ in skeleton }
+                        ForEach(0..<plan.rows, id: \.self) { _ in skeleton(side: plan.side) }
                     }
                 }
             }
-            .frame(height: height, alignment: .top)
+            .frame(height: plan.height, alignment: .top)
             .padding(.horizontal, Theme.Layout.contentInset)
         }
         .compatScrollClipDisabled()
     }
 
-    private func card(_ scene: QishuiListeningScene) -> some View {
+    private func card(_ scene: QishuiListeningScene, side: CGFloat) -> some View {
         ListeningModeCard(title: scene.title, mode: scene.mode, icon: modeIcon(for: scene.mode),
                           status: status(of: scene)) {
             player.playQishuiScene(scene)
         }
         .equatable()
+        #if os(macOS)
+        // Keep the existing rasterized face and icon; resizing the outer
+        // frame/transform avoids rendering 48 drawing groups per width step.
+        .scaleEffect(side / max(1, baseSide))
+        .frame(width: side, height: side)
+        #endif
     }
 
-    private var skeleton: some View {
+    private func skeleton(side: CGFloat) -> some View {
         SkeletonView(cornerRadius: ListeningModeCard.cornerRadius)
-            .frame(width: ListeningModeCard.side * scale, height: ListeningModeCard.side * scale)
+            .frame(width: side, height: side)
             .accessibilityHidden(true)
     }
 

@@ -59,3 +59,18 @@ These are code-level reductions in resize workload. Verify on the actual Mac
 with a Release build and measure frame cadence in the performance log; compare
 the same window size range and content before/after. The display link measures
 main-thread callback cadence, not compositor presentation FPS.
+
+## Responsive home shelves
+
+The aggregate home page uses the same content width from the retained macOS
+viewport cache (24pt steps while dragging, exact width after release). Finite
+featured card, cover, artist, and recommendation-song shelves grow to use the
+available width, up to a reasonable per-card size limit; shelves that have
+more items than fit keep their original horizontal scrolling behavior.
+Listening modes choose up to four rows. Wider windows can fit more columns,
+so the 48-mode shelf uses three rows when enough columns fit and fits the
+remaining space with proportionate square cards. The outer scale/frame of the
+existing featured and mode bitmap faces changes without rebuilding their blur
+or shadow geometry. Very small result sets intentionally keep a maximum size
+rather than stretching one or two cards across a large screen. iOS and iPadOS
+retain the original shelf layout.

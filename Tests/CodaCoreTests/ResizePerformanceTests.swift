@@ -57,6 +57,46 @@ import Testing
         #expect(selected.size == final && selected.contentWidth == final.width)
     }
 
+    @Test func desktopFiniteHomeShelvesFillNewViewportWithoutStretchingSmallSets() {
+        let inset: CGFloat = 20
+        // Seven editorial cards and five song columns, as in the wide-window report.
+        for (count, spacing, preferred) in [(7, CGFloat(12), CGFloat(250)), (5, CGFloat(24), CGFloat(357))] {
+            let width = DesktopHomeShelfLayout.fittedWidth(viewport: 2130, inset: inset,
+                columns: count, spacing: spacing, preferred: preferred)
+            #expect(width > preferred)
+            #expect(abs(width * CGFloat(count) + spacing * CGFloat(count - 1) + 2 * inset - 2130) < 0.001)
+            let narrowed = DesktopHomeShelfLayout.fittedWidth(viewport: 900, inset: inset,
+                columns: count, spacing: spacing, preferred: preferred)
+            #expect(narrowed == preferred) // Narrower shelves retain horizontal scrolling.
+        }
+        #expect(DesktopHomeShelfLayout.fittedWidth(viewport: 2130, inset: 20,
+            columns: 1, spacing: 12, preferred: 250) == 375)
+        #expect(DesktopHomeShelfLayout.fittedWidth(viewport: .infinity, inset: 20,
+            columns: 7, spacing: 12, preferred: 250) == 250)
+    }
+
+    @Test func desktopListeningModesReflowAcrossWindowWidths() {
+        let narrow = DesktopHomeShelfLayout.listeningModes(viewport: 900, inset: 20, itemCount: 48,
+            spacing: 10, preferredSide: 104)
+        #expect(narrow.rows == 4 && narrow.columns == 12 && narrow.side == 104)
+        let medium = DesktopHomeShelfLayout.listeningModes(viewport: 1450, inset: 20, itemCount: 48,
+            spacing: 10, preferredSide: 104)
+        #expect(medium.rows == 4 && medium.columns == 12)
+        let wide = DesktopHomeShelfLayout.listeningModes(viewport: 2130, inset: 20, itemCount: 48,
+            spacing: 10, preferredSide: 104)
+        #expect(wide.rows == 3 && wide.columns == 16)
+        #expect(wide.side > 104)
+        #expect(abs(wide.side * CGFloat(wide.columns) + 10 * CGFloat(wide.columns - 1) + 40 - 2130) < 0.001)
+        for width in stride(from: 360, through: 4000, by: 24) {
+            let plan = DesktopHomeShelfLayout.listeningModes(viewport: CGFloat(width), inset: 20,
+                itemCount: 47, spacing: 10, preferredSide: 104)
+            #expect((1...4).contains(plan.rows))
+            #expect(plan.rows * plan.columns >= 47)
+            #expect((plan.columns - 1) * plan.rows < 47)
+            #expect(plan.side >= 104 && plan.side <= 104 * 1.4)
+        }
+    }
+
     @Test func liveResizeStateOnlyPublishesOnTransitionsAndPreservesVisibility() {
         let state = MainWindowVisibility()
         var changes: [Bool] = []

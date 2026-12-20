@@ -79,6 +79,20 @@ private struct AggregateFeaturedRow: View, Equatable {
     private let slots: [AggregateFeatureSlot]
     private let resetKey: String
     private var phoneLayout = PhonePageLayout()
+    #if os(macOS)
+    @Environment(\.musicLibraryContentWidth) private var viewportWidth
+    #endif
+
+    private var cardScale: CGFloat {
+        #if os(macOS)
+        return DesktopHomeShelfLayout.fittedWidth(
+            viewport: viewportWidth, inset: phoneLayout.contentInset, columns: slots.count,
+            spacing: Theme.Spacing.control, preferred: FeaturedCard.width
+        ) / FeaturedCard.width
+        #else
+        return 1
+        #endif
+    }
 
     /// Before the first platform's page exists, the row is all placeholders.
     init(slots: [AggregateFeatureSlot], resetKey: String) {
@@ -87,6 +101,7 @@ private struct AggregateFeaturedRow: View, Equatable {
     }
 
     var body: some View {
+        let scale = cardScale
         VStack(alignment: .leading, spacing: Theme.Spacing.control) {
             Text("专属精选推荐")
                 .font(Theme.Typography.sectionTitle.bold())
@@ -101,15 +116,21 @@ private struct AggregateFeaturedRow: View, Equatable {
                         if let feature = slot.feature {
                             AggregateFeatureCard(feature: feature)
                                 .equatable()
+                                #if os(macOS)
+                                // Scale the existing rendered card; don't rebuild
+                                // each cover blur and shared shadow on every drag.
+                                .scaleEffect(scale)
+                                .frame(width: FeaturedCard.width * scale, height: FeaturedCard.height * scale)
+                                #endif
                         } else {
                             SkeletonView(cornerRadius: Theme.Radius.cover)
-                                .frame(width: FeaturedCard.width, height: FeaturedCard.height)
+                                .frame(width: FeaturedCard.width * scale, height: FeaturedCard.height * scale)
                                 .accessibilityElement(children: .ignore)
                                 .accessibilityLabel("正在加载推荐卡片")
                         }
                     }
                 }
-                .frame(height: FeaturedCard.height)
+                .frame(height: FeaturedCard.height * scale)
             } placeholder: {
                 EmptyView()
             }
@@ -303,6 +324,21 @@ private struct AggregateSectionView: View, Equatable {
 
     let section: AggregateSection
     @Environment(\.openDestination) private var openDestination
+    #if os(macOS)
+    @Environment(\.musicLibraryContentWidth) private var viewportWidth
+    private var phoneLayout = PhonePageLayout()
+    #endif
+
+    private func coverWidth(itemCount: Int, rows: Int = 2, base: CGFloat = HomeLayout.coverSize) -> CGFloat {
+        #if os(macOS)
+        return DesktopHomeShelfLayout.fittedWidth(
+            viewport: viewportWidth, inset: Theme.Layout.contentInset,
+            columns: DesktopHomeShelfLayout.columns(itemCount: itemCount, rows: rows),
+            spacing: Theme.Spacing.component, preferred: base)
+        #else
+        return base
+        #endif
+    }
 
     private var home: AggregateProviderHome { section.home }
     private var provider: MusicProvider { home.provider }
@@ -331,15 +367,16 @@ private struct AggregateSectionView: View, Equatable {
     }
 
     private func playlistShelf(_ playlists: [PlaylistSummary], slot: HomeDiscoverySlot) -> some View {
-        VStack(alignment: .leading, spacing: HomeLayout.headerSpacing) {
+        let width = coverWidth(itemCount: playlists.count)
+        return VStack(alignment: .leading, spacing: HomeLayout.headerSpacing) {
             AggregateSectionHeader(provider: provider, title: provider.homeTitle(for: slot)) {
                 openDestination(.aggregate(.discovery(provider, slot)))
             }
-            HomeCoverShelf(items: playlists, cardWidth: HomeLayout.coverSize) { playlist in
+            HomeCoverShelf(items: playlists, cardWidth: width) { playlist in
                 NavigationLink(value: Destination.playlist(playlist.id)) {
                     PlaylistCoverCard(playlist: playlist,
                                       subtitle: slot == .radios ? playlist.copywriter ?? playlist.creator?.nickname : nil,
-                                      size: HomeLayout.coverSize, cornerRadius: HomeLayout.coverCornerRadius)
+                                      size: width, cornerRadius: HomeLayout.coverCornerRadius)
                 }
                 .buttonStyle(.interactiveCard)
             }
@@ -347,14 +384,15 @@ private struct AggregateSectionView: View, Equatable {
     }
 
     private func albumShelf(_ albums: [AlbumSummary]) -> some View {
-        VStack(alignment: .leading, spacing: HomeLayout.headerSpacing) {
+        let width = coverWidth(itemCount: albums.count)
+        return VStack(alignment: .leading, spacing: HomeLayout.headerSpacing) {
             AggregateSectionHeader(provider: provider, title: String(localized: "新碟上架")) {
                 openDestination(.aggregate(.albums(provider)))
             }
-            HomeCoverShelf(items: albums, cardWidth: HomeLayout.coverSize) { album in
+            HomeCoverShelf(items: albums, cardWidth: width) { album in
                 NavigationLink(value: Destination.album(album.id)) {
                     CoverCardBody(coverURL: album.picUrl?.resizedImageURL(384), title: album.name,
-                                  subtitle: album.artistName, size: HomeLayout.coverSize,
+                                  subtitle: album.artistName, size: width,
                                   cornerRadius: HomeLayout.coverCornerRadius, reservesTitleSpace: true)
                 }
                 .buttonStyle(.interactiveCard)
@@ -363,7 +401,12 @@ private struct AggregateSectionView: View, Equatable {
     }
 
     private func artistShelf(_ artists: [ArtistSummary]) -> some View {
-        VStack(alignment: .leading, spacing: HomeLayout.headerSpacing) {
+        #if os(macOS)
+        let width: CGFloat? = coverWidth(itemCount: artists.count, rows: 1, base: phoneLayout.isEnabled ? 80 : 100)
+        #else
+        let width: CGFloat? = nil
+        #endif
+        return VStack(alignment: .leading, spacing: HomeLayout.headerSpacing) {
             AggregateSectionHeader(provider: provider, title: String(localized: "推荐歌手")) {
                 openDestination(.aggregate(.artists(provider)))
             }
@@ -371,7 +414,7 @@ private struct AggregateSectionView: View, Equatable {
                                     artistCards: true) { visibleCount in
                 ForEach(artists.prefix(visibleCount)) { artist in
                     NavigationLink(value: Destination.artist(artist.id)) {
-                        ProfileDetailArtistCardBody(artist: artist)
+                        ProfileDetailArtistCardBody(artist: artist, size: width)
                     }
                     .buttonStyle(.interactiveCard)
                 }
@@ -385,7 +428,7 @@ private struct AggregateSectionView: View, Equatable {
             AggregateSectionHeader(provider: provider, title: title) { openDestination(.aggregate(page)) }
             MusicTrackPanel(tracks: tracks, scrollsHorizontally: true,
                             horizontalRowLimit: 3, horizontalInset: Theme.Layout.trackListInset,
-                            showsHorizontalPanel: false, showsRowSeparators: false)
+                            showsHorizontalPanel: false, showsRowSeparators: false, fillsDesktopViewport: true)
         }
         .frame(maxWidth: .infinity, alignment: .topLeading)
     }

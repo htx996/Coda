@@ -73,23 +73,26 @@ struct ProfileDetailCoverShelf<Content: View>: View {
 /// The square artist card used by profile shelves.
 struct ProfileDetailArtistCardBody: View {
     let artist: ArtistSummary
+    let size: CGFloat?
     private var layout = ProfileDetailLayout()
+    private var side: CGFloat { size ?? (layout.isCompact ? 80 : 100) }
 
-    init(artist: ArtistSummary) {
+    init(artist: ArtistSummary, size: CGFloat? = nil) {
         self.artist = artist
+        self.size = size
     }
 
     var body: some View {
         VStack(spacing: Theme.Spacing.small) {
             CachedAsyncImage(url: artist.picUrl?.resizedImageURL(256), animated: false)
-                .frame(width: layout.isCompact ? 80 : 100, height: layout.isCompact ? 80 : 100)
+                .frame(width: side, height: side)
                 .clipShape(RoundedRectangle(cornerRadius: Theme.Radius.artist, style: .continuous))
             Text(artist.name)
                 .font(Theme.Typography.cardTitle)
                 .foregroundStyle(.primary)
                 .lineLimit(1)
         }
-        .frame(width: layout.isCompact ? 80 : 100)
+        .frame(width: side)
         .contentShape(Rectangle())
     }
 }
