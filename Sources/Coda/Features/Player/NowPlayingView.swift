@@ -45,6 +45,7 @@ struct NowPlayingView: View {
     #if os(macOS)
     @EnvironmentObject private var artworkStore: NowPlayingArtworkStore
     @State private var morePanel: NowPlayingMorePanel?
+    @State private var desktopCompactLayout: Bool?
     #endif
     #if os(iOS)
     @Environment(\.dismissNowPlayingAction) private var dismissNowPlayingAction
@@ -85,12 +86,17 @@ struct NowPlayingView: View {
 
     var body: some View {
         GeometryReader { geo in
+            #if os(macOS)
+            let desktopCompact = desktopCompactLayout ?? DesktopPlayerLayoutMode.compact(width: geo.size.width, current: nil)
+            #endif
             ZStack {
                 #if os(iOS)
                 NowPlayingTouchShield()
                     .ignoresSafeArea()
                 #endif
+                #if os(iOS)
                 backdrop(size: geo.size)
+                #endif
 
                 #if os(iOS)
                 if usesPortraitLayout(size: geo.size) {
@@ -99,11 +105,7 @@ struct NowPlayingView: View {
                     regularLayout(size: geo.size)
                 }
                 #else
-                if geo.size.width < WindowLayout.singleColumnPlayerWidth {
-                    compactLayout(size: geo.size)
-                } else {
-                    regularLayout(size: geo.size)
-                }
+                desktopNativeLayout(compact: desktopCompact)
                 #endif
             }
             // Pin to the screen width so an intrinsically-wide child can never
@@ -122,7 +124,9 @@ struct NowPlayingView: View {
                 if let panel = morePanel, let track = player.currentTrack {
                     GeometryReader { overlay in
                         let frame = NowPlayingPanelPlacement.frame(
-                            in: overlay.size, anchor: anchor.map { overlay[$0] },
+                            in: overlay.size, anchor: anchor.map { overlay[$0] } ??
+                                DesktopSplitPlayerFrames(size: overlay.size, metadataHeight: iPadMetadataHeight,
+                                    compact: desktopCompact, compactContent: showsDesktopCompactContent).moreAnchor,
                             preferred: panel.preferredSize)
                         ZStack(alignment: .topLeading) {
                             Color.clear
@@ -150,6 +154,13 @@ struct NowPlayingView: View {
                 }
             }
             .environment(\.nowPlayingMorePanelSelection, $morePanel)
+            .onAppear {
+                desktopCompactLayout = DesktopPlayerLayoutMode.compact(width: geo.size.width, current: nil)
+            }
+            .onChange(of: geo.size.width) { _, width in
+                let compact = DesktopPlayerLayoutMode.compact(width: width, current: desktopCompactLayout)
+                if compact != desktopCompactLayout { desktopCompactLayout = compact }
+            }
             #endif
 
         }
@@ -1274,6 +1285,72 @@ struct NowPlayingView: View {
         iPadRegularLayout(size: size)
     }
 
+    #if os(macOS)
+    private var showsDesktopCompactContent: Bool {
+        showLyricsOnMobile || playlistTrack != nil || iPadPanel != .lyrics
+    }
+
+    private func desktopNativeLayout(compact: Bool) -> some View {
+        let compactContent = compact && showsDesktopCompactContent
+        let album = player.currentTrack?.album
+        let albumID = album.flatMap { $0.id != 0 && !$0.name.isEmpty ? $0.id : nil }
+        return DesktopSplitPlayerSurface(
+            revision: .init(page: currentContentPage, track: player.currentTrack, lyrics: player.lyrics,
+                            annotation: settings.lyricsAnnotation, translation: settings.showLyricsTranslation,
+                            reduceMotion: reducePlayerMotion, metadataHeight: iPadMetadataHeight,
+                            compact: compact, compactContent: compactContent),
+            artwork: artworkImage, artworkKey: player.currentTrack?.album.picUrl,
+            artworkColors: colors, playing: player.isPlaying, darkBackground: backgroundColorScheme == .dark,
+            albumName: albumID == nil ? nil : album?.name,
+            openAlbum: albumID.map { id in { openTrackDestination(.album(id)) } },
+            islands: {
+                [
+                    AnyView(GeometryReader { geometry in
+                        if compactContent {
+                            singleColumnTrackHeader(width: geometry.size.width)
+                                .frame(width: geometry.size.width, height: geometry.size.height)
+                        } else {
+                            NowPlayingTrackInfoRow(onOpenDestination: openTrackDestination,
+                                largeMetadata: true, usesPortraitHeaderSizing: compact,
+                                movesMoreToDeviceRow: true, showsMoreBesideFavorite: true,
+                                metadataScale: compact ? nil : geometry.size.height / NowPlayingSplitColumnPlan.baseMetadataHeight,
+                                onAddToPlaylist: togglePlaylistPanel)
+                                .frame(width: geometry.size.width, height: geometry.size.height)
+                        }
+                    }),
+                    AnyView(GeometryReader { geometry in
+                        NowPlayingScrubber(showsRemainingTime: true, rowHeight: geometry.size.height,
+                            trackHeight: 7 * min(compact ? 1.15 : 1.1, geometry.size.height / NowPlayingSplitColumnPlan.baseProgressHeight))
+                    }),
+                    AnyView(GeometryReader { geometry in
+                        PlayerTransportControls(width: geometry.size.width, height: geometry.size.height,
+                            maxGlyphScale: compact ? 1 : geometry.size.height / NowPlayingSplitColumnPlan.baseTransportHeight)
+                    }),
+                    AnyView(GeometryReader { geometry in
+                        volumeControl(rowHeight: geometry.size.height,
+                            trackHeight: 7 * min(compact ? 1.15 : 1.1, geometry.size.height / NowPlayingSplitColumnPlan.baseVolumeHeight))
+                    }),
+                    AnyView(HStack {
+                        CurrentPlaybackDeviceButton(showsName: !compact).layoutPriority(-1)
+                        Spacer(minLength: 0)
+                        playbackPanelButtons(singleColumn: compact)
+                    }
+                    .accessibilityElement(children: .contain)
+                    .accessibilityIdentifier("splitPlayerLeftFooter")),
+                    !compact || compactContent
+                        ? AnyView(playbackContentPanel.environment(\.nowPlayingFlushPanelEdges, true))
+                        : AnyView(Color.clear),
+                    AnyView(HStack {
+                        Spacer(minLength: 0)
+                        splitLyricsAnnotationButtons
+                    }
+                    .accessibilityElement(children: .contain)
+                    .accessibilityIdentifier("splitPlayerRightFooter"))
+                ]
+            })
+    }
+    #endif
+
     private func compactLayout(size: CGSize) -> some View {
         let width = max(0, min(size.width - 64, 420))
         let artworkDim = max(0, min(width, size.height - 420))
@@ -1397,8 +1474,13 @@ struct NowPlayingView: View {
     @ViewBuilder
     private var lyricsColumn: some View {
         if let lyrics = player.lyrics, !lyrics.isEmpty {
+            #if os(macOS)
+            DesktopNativeLyricsColumn(lyrics: lyrics)
+                .id(player.currentTrack?.id)
+            #else
             AppleMusicLyricsColumn(lyrics: lyrics)
                 .id(player.currentTrack?.id)
+            #endif
         } else if player.lyrics?.isInstrumental == true {
             VStack(spacing: 10) {
                 Image(systemName: "music.quarternote.3")
