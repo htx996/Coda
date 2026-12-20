@@ -372,17 +372,35 @@ struct NowPlayingSoundEffectsPopover: View {
             .pickerStyle(.segmented)
             .labelsHidden()
 
-            Form {
-                content.current
-                if tab == .presets {
-                    content.presets
-                } else {
-                    content.equalizer
-                }
+            // A single switch controls the effective DSP state on both tabs.
+            // Keep it visible as the preset list scrolls.
+            HStack {
+                Text("启用音效").fontWeight(.medium)
+                Spacer()
+                Toggle("启用音效", isOn: Binding(
+                    get: { effects.isEnabled },
+                    set: { effects.setEnabled($0) }
+                ))
+                .labelsHidden()
+                .toggleStyle(.switch)
+                .accessibilityIdentifier("soundEffectsEnabled")
             }
-            .formStyle(.grouped)
-            // Let the actual popover material show through the scrolling area.
-            .scrollContentBackground(.hidden)
+
+            Divider()
+
+            // Grouped Form inserts its own rounded cards even with a clear
+            // scroll background. Use a flat scroll view instead, preserving
+            // the native popover material and lightweight separators.
+            ScrollView {
+                VStack(alignment: .leading, spacing: 0) {
+                    if tab == .presets {
+                        content.flatPresets
+                    } else {
+                        content.flatEqualizer
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
             .foregroundStyle(.primary)
             .accessibilityIdentifier("nowPlayingSoundEffectsForm")
         }
@@ -413,20 +431,65 @@ private struct SoundEffectsFormContent {
 
     var equalizer: some View {
         Section("均衡器（10 段）") {
-            ForEach(0..<CodaEqualizerConfiguration.bandCount, id: \.self) { index in
-                HStack(spacing: 12) {
-                    Text(frequencyLabel(index)).font(.caption.monospacedDigit()).frame(width: 48, alignment: .leading)
-                    Slider(value: Binding(get: { Double(effects.displayedGains[index]) },
-                                          set: { effects.setGain(Float($0), at: index) }),
-                           in: -12...12, step: 0.5)
-                        .accessibilityLabel(frequencyLabel(index))
-                    Text(String(format: "%+.1f dB", effects.displayedGains[index]))
-                        .font(.caption.monospacedDigit()).frame(width: 68, alignment: .trailing)
-                }
-            }
+            equalizerSliders
             Button("重置均衡器") { effects.resetCustom() }
             presetButton(.custom)
         }
+    }
+
+    private var equalizerSliders: some View {
+        ForEach(0..<CodaEqualizerConfiguration.bandCount, id: \.self) { index in
+            HStack(spacing: 12) {
+                Text(frequencyLabel(index)).font(.caption.monospacedDigit()).frame(width: 48, alignment: .leading)
+                Slider(value: Binding(get: { Double(effects.displayedGains[index]) },
+                                      set: { effects.setGain(Float($0), at: index) }),
+                       in: -12...12, step: 0.5)
+                    .accessibilityLabel(frequencyLabel(index))
+                Text(String(format: "%+.1f dB", effects.displayedGains[index]))
+                    .font(.caption.monospacedDigit()).frame(width: 68, alignment: .trailing)
+            }
+        }
+    }
+
+    /// Plain rows for the desktop popover: no tint, rounded background or
+    /// duplicate current-selection section. The active preset has a text label.
+    var flatPresets: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            flatPresetSection("EQ 预设", presets: CodaSoundEffectPreset.equalizers)
+            flatPresetSection("空间与音色", presets: CodaSoundEffectPreset.convolutions)
+            Divider()
+            presetButton(.custom, usesTextStatus: true)
+        }
+    }
+
+    private func flatPresetSection(_ title: LocalizedStringKey, presets: [CodaSoundEffectPreset]) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Text(title)
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(.secondary)
+                .padding(.top, 10)
+                .padding(.bottom, 6)
+                .accessibilityAddTraits(.isHeader)
+            ForEach(presets) { preset in
+                if preset.id != presets.first?.id { Divider() }
+                presetButton(preset, usesTextStatus: true)
+            }
+        }
+        .padding(.bottom, 8)
+    }
+
+    var flatEqualizer: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("均衡器（10 段）")
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(.secondary)
+                .accessibilityAddTraits(.isHeader)
+            equalizerSliders
+            Divider()
+            Button("重置均衡器") { effects.resetCustom() }
+            presetButton(.custom, usesTextStatus: true)
+        }
+        .padding(.vertical, 6)
     }
 
     @ViewBuilder var presets: some View {
@@ -447,7 +510,7 @@ private struct SoundEffectsFormContent {
         return f >= 1000 ? "\(f / 1000) kHz" : "\(f) Hz"
     }
 
-    private func presetButton(_ preset: CodaSoundEffectPreset) -> some View {
+    private func presetButton(_ preset: CodaSoundEffectPreset, usesTextStatus: Bool = false) -> some View {
         Button { effects.select(preset) } label: {
             HStack {
                 VStack(alignment: .leading, spacing: 3) {
@@ -455,11 +518,21 @@ private struct SoundEffectsFormContent {
                     Text(preset.description).font(.caption).foregroundStyle(.secondary)
                 }
                 Spacer()
-                if effects.selected.id == preset.id { Image(systemName: "checkmark").foregroundStyle(Color.accentColor) }
+                if effects.isActive(preset) {
+                    if usesTextStatus {
+                        Text("使用中")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(.primary)
+                            .fixedSize()
+                    } else {
+                        Image(systemName: "checkmark").foregroundStyle(Color.accentColor)
+                    }
+                }
             }
-            .padding(.vertical, 3)
+            .padding(.vertical, usesTextStatus ? 9 : 3)
+            .frame(maxWidth: .infinity, alignment: .leading)
             .contentShape(Rectangle())
-            .accessibilityAddTraits(effects.selected.id == preset.id ? .isSelected : [])
+            .accessibilityAddTraits(effects.isActive(preset) ? .isSelected : [])
         }
         .buttonStyle(.plain)
         .accessibilityIdentifier("soundEffect.\(preset.id)")

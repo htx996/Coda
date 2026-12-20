@@ -147,4 +147,74 @@ import Testing
         #expect(store.snapshot() == CodaSoundEffectParameters())
         #expect(CodaEqualizerConfiguration(gains: [.nan]).gains == CodaEqualizerConfiguration.flat.gains)
     }
+
+    @Test @MainActor func switchBypassesAndRestoresLastSelectionAcrossLaunches() throws {
+        let suite = "CodaSoundEffectTests.switch.\(UUID())"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let store = CodaSoundEffectParameterStore()
+        let effects = CodaSoundEffects(defaults: defaults, store: store)
+        let bass = CodaSoundEffectPreset.resolve("eq.bass-full")
+        let space = CodaSoundEffectPreset.convolutions[0]
+
+        #expect(!effects.isEnabled)
+        #expect(effects.activeEffectName == nil)
+        effects.select(bass)
+        #expect(effects.isEnabled)
+        #expect(effects.isActive(bass))
+        #expect(store.snapshot() == CodaSoundEffectParameters(preset: bass))
+
+        effects.select(space)
+        #expect(effects.isActive(space))
+        #expect(!effects.isActive(bass))
+        effects.setEnabled(false)
+        #expect(!effects.isEnabled)
+        #expect(effects.activeEffectName == nil)
+        #expect(CodaSoundEffectPreset.all.allSatisfy { !effects.isActive($0) })
+        #expect(store.snapshot() == CodaSoundEffectParameters())
+        #expect(CodaSoundEffectParameterStore.load(from: defaults) == CodaSoundEffectParameters())
+
+        let relaunched = CodaSoundEffects(defaults: defaults, store: store)
+        #expect(!relaunched.isEnabled)
+        relaunched.setEnabled(true)
+        #expect(relaunched.isActive(space))
+        #expect(store.snapshot() == CodaSoundEffectParameters(preset: space))
+        relaunched.setEnabled(false)
+        relaunched.select(bass)
+        #expect(relaunched.isActive(bass))
+        #expect(relaunched.isEnabled)
+    }
+
+    @Test @MainActor func switchHandlesFirstUseLegacyPreferencesAndCustomEQ() throws {
+        let suite = "CodaSoundEffectTests.switchMigration.\(UUID())"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let store = CodaSoundEffectParameterStore()
+        let first = CodaSoundEffects(defaults: defaults, store: store)
+        first.setEnabled(true)
+        #expect(first.isActive(CodaSoundEffectPreset.equalizers[0]))
+
+        let legacy = CodaSoundEffectPreset.resolve("eq.deep-low")
+        defaults.removeObject(forKey: CodaSoundEffectParameterStore.lastPresetKey)
+        defaults.set(legacy.id, forKey: CodaSoundEffectParameterStore.presetKey)
+        let effects = CodaSoundEffects(defaults: defaults, store: store)
+        #expect(effects.isActive(legacy))
+        effects.setEnabled(false)
+        effects.setEnabled(true)
+        #expect(effects.isActive(legacy))
+
+        effects.setEnabled(false)
+        effects.setGain(4.5, at: 3)
+        #expect(effects.isActive(.custom))
+        let custom = effects.custom
+        effects.setEnabled(false)
+        #expect(effects.displayedGains == CodaEqualizerConfiguration.flat.gains)
+        #expect(effects.custom == custom)
+        let relaunched = CodaSoundEffects(defaults: defaults, store: store)
+        relaunched.setEnabled(true)
+        #expect(relaunched.isActive(.custom))
+        #expect(relaunched.displayedGains == custom.gains)
+        #expect(store.snapshot() == CodaSoundEffectParameters(preset: .custom, custom: custom))
+    }
+
 }

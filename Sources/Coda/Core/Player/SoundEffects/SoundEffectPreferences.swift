@@ -20,6 +20,7 @@ struct CodaSoundEffectParameters: Equatable, Sendable {
 final class CodaSoundEffectParameterStore: @unchecked Sendable {
     static let presetKey = "settings.soundEffectPreset"
     static let customKey = "settings.soundEffectCustomGains"
+    static let lastPresetKey = "settings.soundEffectLastPreset"
     static let shared = CodaSoundEffectParameterStore(initial: load(from: .standard))
     private let lock = NSLock()
     private var parameters: CodaSoundEffectParameters
@@ -59,12 +60,36 @@ final class CodaSoundEffects: ObservableObject {
         store.publish(.init(preset: selected, custom: custom))
     }
 
-    /// Original has no status button in the Now Playing row.
-    var activeEffectName: String? { selected.id == CodaSoundEffectPreset.original.id ? nil : selected.name }
+    /// Keep the existing persisted selection as the effective DSP selection:
+    /// original means bypass, and the last enabled preset is stored separately.
+    var isEnabled: Bool { selected.id != CodaSoundEffectPreset.original.id }
+    var activeEffectName: String? { isEnabled ? selected.name : nil }
+
+    func isActive(_ preset: CodaSoundEffectPreset) -> Bool {
+        isEnabled && selected.id == preset.id
+    }
+
+    func setEnabled(_ enabled: Bool) {
+        guard enabled != isEnabled else { return }
+        if enabled {
+            let previous = CodaSoundEffectPreset.resolve(
+                defaults.string(forKey: CodaSoundEffectParameterStore.lastPresetKey))
+            // On first use, activate the first available preset.
+            select(previous.id == CodaSoundEffectPreset.original.id
+                   ? CodaSoundEffectPreset.equalizers[0] : previous)
+        } else {
+            select(.original)
+        }
+    }
 
     var displayedGains: [Float] { selected.id == CodaSoundEffectPreset.custom.id ? custom.gains : selected.gains }
 
     func select(_ preset: CodaSoundEffectPreset) {
+        // Remember the active preset before bypassing, including a selection
+        // saved by an older app version before lastPresetKey existed.
+        if isEnabled {
+            defaults.set(selected.id, forKey: CodaSoundEffectParameterStore.lastPresetKey)
+        }
         selected = .resolve(preset.id)
         save()
     }
@@ -82,6 +107,9 @@ final class CodaSoundEffects: ObservableObject {
         save()
     }
     private func save() {
+        if isEnabled {
+            defaults.set(selected.id, forKey: CodaSoundEffectParameterStore.lastPresetKey)
+        }
         defaults.set(selected.id, forKey: CodaSoundEffectParameterStore.presetKey)
         defaults.set(custom.gains.map(Double.init), forKey: CodaSoundEffectParameterStore.customKey)
         store.publish(.init(preset: selected, custom: custom))
